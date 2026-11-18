@@ -53,12 +53,19 @@ start:
     mov  si, msg_a20
     call puts
 
+    call e820_collect
+    jc   .no_e820
+    mov  si, msg_e820
+    call puts 
+
     jmp schleife
 
 .no_lm:     mov  si, msg_no_lm
             jmp  fatal
 .no_a20:    mov  si, msg_no_a20
             jmp  fatal
+.no_e820    mov si, msg_no_e820
+            jmp fatal
 
 schleife:
 	nop
@@ -232,13 +239,86 @@ a20_enable:
     clc
     ret
 
+; =============================================================================
+; E820: BIOS-Memory-Map -> MEMMAP_ADDR, Format struct mem_entry (24 Byte):
+;   u64 base, u64 length, u32 type (1..5, sonst 2), u32 attr (0)
+; Eintraege mit Laenge 0 oder gelöschtem ACPI-"enabled"-Bit werden verworfen.
+; Rueckgabe: CF=1 Fehler; e820_count = Anzahl
+; =============================================================================
+e820_collect:
+    mov  word [e820_count], 0
+    xor  ebx, ebx
+.next:
+    mov  di, e820_buf
+    mov  dword [e820_buf + 20], 1   ; ACPI-3.0-Attribut vorbelegen: "gueltig"
+    mov  eax, 0xE820
+    mov  edx, 0x534D4150            ; 'SMAP'
+    mov  ecx, 24
+    int  0x15
+    jc   .end
+    cmp  eax, 0x534D4150
+    jne  .fail
+    cmp  ecx, 20
+    jb   .more
+    mov  eax, [e820_buf + 8]        ; Laenge == 0 ?
+    or   eax, [e820_buf + 12]
+    jz   .more
+    cmp  ecx, 24
+    jb   .store
+    test byte [e820_buf + 20], 1    ; ACPI 3.0: Bit 0 = Eintrag gueltig
+    jz   .more
+.store:
+    movzx eax, word [e820_count]
+    cmp  ax, MEMMAP_MAX
+    jae  .more                      ; Tabelle voll -> Rest verwerfen
+    mov  cx, 24
+    mul  cx                         ; DX:AX = Index * 24
+    add  ax, MEMMAP_ADDR
+    mov  di, ax
+    mov  eax, [e820_buf + 0]
+    mov  [di + 0], eax
+    mov  eax, [e820_buf + 4]
+    mov  [di + 4], eax
+    mov  eax, [e820_buf + 8]
+    mov  [di + 8], eax
+    mov  eax, [e820_buf + 12]
+    mov  [di + 12], eax
+    mov  eax, [e820_buf + 16]
+    cmp  eax, 1
+    jb   .badtype
+    cmp  eax, 5
+    jbe  .typeok
+.badtype:
+    mov  eax, 2                     ; unbekannt -> reserviert
+.typeok:
+    mov  [di + 16], eax
+    mov  dword [di + 20], 0
+    inc  word [e820_count]
+.more:
+    test ebx, ebx
+    jnz  .next
+.end:
+    cmp  word [e820_count], 0
+    je   .fail
+    clc
+    ret
+.fail:
+    stc
+    ret
+
+
 boot_drive:   db 0
+e820_count:   dw 0
 
 msg_banner:   db "Stage2 ", 0
 msg_cpuid:    db "CPUID ok ", 0
 msg_a20:      db "A20 ", 0
+msg_e820:     db "E820 ", 0
 msg_no_lm:    db "FEHLER: CPU ohne Long Mode", 13, 10, 0
 msg_no_a20:   db "FEHLER: A20", 13, 10, 0
+msg_no_e820:  db "FEHLER: E820", 13, 10, 0
+
+e820_buf:     times 24 db 0
 
 asm_end:
 
