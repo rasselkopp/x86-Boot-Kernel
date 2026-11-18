@@ -35,11 +35,11 @@ start:
 
     ; --- INT 13h Extensions vorhanden? (AH=41h) ---
     mov  ah, 0x41
-    mov  bx, 0x55AA
+    mov  bx, 0x55AA		    ; check bad bios
     mov  dl, [boot_drive]
     int  0x13
     jc   .no_edd
-    cmp  bx, 0xAA55
+    cmp  bx, 0xAA55		    ; changed value bios ok
     jne  .no_edd
     test cl, 1                      ; Bit 0: Funktionen 42h/43h/44h/47h/48h
     jz   .no_edd

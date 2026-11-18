@@ -37,10 +37,14 @@ $(BUILD)/bootlayout.inc: include/bootlayout.h
 $(BUILD)/stage1.bin: boot/bios/stage1.asm $(BUILD)/bootlayout.inc
 	$(NASM) -f bin -I$(BUILD)/ -DDISK_SECTORS=$(DISK_SECTORS) -o $@ $<
 
-$(BUILD)/disk.img: $(BUILD)/stage1.bin 
+# --- Stage 2 (MBR) -----------------------------------------------------------
+$(BUILD)/stage2.bin: boot/bios/stage2.asm $(BUILD)/bootlayout.inc
+	$(NASM) -f bin -I$(BUILD)/ -o $@ $<
+
+$(BUILD)/disk.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin
 	dd if=/dev/zero of=$@ bs=512 count=$(DISK_SECTORS) status=none
 	dd if=$(BUILD)/stage1.bin of=$@ bs=512 count=1 conv=notrunc status=none
-
+	dd if=$(BUILD)/stage2.bin of=$@ bs=512 seek=$(STAGE2_LBA) conv=notrunc status=none	
 clean:
 	rm -rf $(BUILD)
 
