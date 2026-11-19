@@ -58,14 +58,21 @@ start:
     mov  si, msg_e820
     call puts 
 
+    call fat32_init
+    jc   .no_fat
+    mov si, msg_fat
+    call puts
+
     jmp schleife
 
 .no_lm:     mov  si, msg_no_lm
             jmp  fatal
 .no_a20:    mov  si, msg_no_a20
             jmp  fatal
-.no_e820    mov si, msg_no_e820
+.no_e820:   mov si, msg_no_e820
             jmp fatal
+.no_fat:    mov  si, msg_no_fat
+            jmp  fatal
 
 schleife:
 	nop
@@ -306,19 +313,152 @@ e820_collect:
     stc
     ret
 
+; =============================================================================
+; Disk: EAX = LBA, CX = Sektoren, ES:BX = Ziel.  CF=1 bei Fehler.
+; Liest in Bloecken zu 32 Sektoren (manche BIOSe verkraften nicht mehr),
+; 3 Versuche mit Reset. Alle Register bleiben erhalten (ausser Flags).
+; =============================================================================
+read_sectors:
+    push es
+    pushad
+    mov  [dap + 8], eax
+    mov  dword [dap + 12], 0
+.chunk:
+    test cx, cx
+    jz   .ok
+    mov  dx, cx
+    cmp  dx, 32
+    jbe  .have
+    mov  dx, 32
+.have:
+    mov  [dap + 2], dx              ; BIOS darf den Zaehler veraendern -> jedes Mal neu
+    mov  [dap + 4], bx
+    mov  [dap + 6], es
+    push cx                         ; Rest
+    push dx                         ; Blockgroesse
+    mov  cx, 3
+.try:
+    push cx
+    mov  si, dap
+    mov  dl, [boot_drive]
+    mov  ah, 0x42
+    int  0x13
+    pop  cx
+    jnc  .good
+    xor  ax, ax                     ; Reset
+    mov  dl, [boot_drive]
+    int  0x13
+    loop .try
+    add  sp, 4                      ; Rest + Blockgroesse verwerfen
+    stc
+    jmp  .out
+.good:
+    pop  dx                         ; Blockgroesse
+    pop  cx                         ; Rest
+    movzx eax, dx
+    add  [dap + 8], eax             ; LBA weiter
+    sub  cx, dx
+    shl  dx, 5                      ; Sektoren * 32 = Paragraphen
+    mov  ax, es
+    add  ax, dx
+    mov  es, ax
+    jmp  .chunk
+.ok:
+    clc
+.out:
+    popad
+    pop  es
+    ret
+
+; =============================================================================
+; FAT32
+; =============================================================================
+; Sucht in der MBR-Partitionstabelle (Stage 1 liegt noch bei 0x7C00) die erste
+; Partition vom Typ 0x0B/0x0C/0xEF und liest ihr BPB.
+; Rueckgabe: CF=1 Fehler.
+fat32_init:
+    mov  si, STAGE1_ADDR + 446
+    mov  cx, 4
+.find:
+    mov  al, [si + 4]
+    cmp  al, 0x0B
+    je   .found
+    cmp  al, 0x0C
+    je   .found
+    cmp  al, 0xEF
+    je   .found
+    add  si, 16
+    loop .find
+    jmp  .err
+.found:
+    mov  eax, [si + 8]              ; start Sektor
+    mov  [part_lba], eax
+    mov  bx, secbuf
+    mov  cx, 1
+    call read_sectors               ; ES = 0
+    jc   .err
+
+    cmp  word [secbuf + 510], 0xAA55
+    jne  .err
+    cmp  word [secbuf + 0x0B], 512  ; nur 512-Byte-Sektoren
+    jne  .err
+    cmp  word [secbuf + 0x11], 0    ; RootEntCnt muss 0 sein (FAT32)
+    jne  .err
+    cmp  word [secbuf + 0x16], 0    ; FATSz16 muss 0 sein (FAT32)
+    jne  .err
+    mov  al, [secbuf + 0x0D]        ; Sektoren pro Cluster
+    test al, al
+    jz   .err
+    cmp  al, 128                    ; Cluster <= 64 KiB (= Bounce-Buffer)
+    ja   .err
+    mov  [spc], al
+
+    movzx eax, word [secbuf + 0x0E] ; reservierte Sektoren
+    add  eax, [part_lba]
+    mov  [fat_lba], eax
+    movzx ecx, byte [secbuf + 0x10] ; Anzahl FATs
+    mov  edx, [secbuf + 0x24]       ; FATSz32
+    imul ecx, edx
+    add  eax, ecx
+    mov  [data_lba], eax
+    mov  eax, [secbuf + 0x2C]       ; Root-Cluster
+    mov  [root_cluster], eax
+    mov  dword [fat_cached], 0xFFFFFFFF
+    clc
+    ret
+.err:
+    stc
+    ret
 
 boot_drive:   db 0
+spc:          db 0
 e820_count:   dw 0
+part_lba:     dd 0
+fat_lba:      dd 0
+data_lba:     dd 0
+root_cluster: dd 0
+fat_cached:   dd 0xFFFFFFFF
 
 msg_banner:   db "Stage2 ", 0
 msg_cpuid:    db "CPUID ok ", 0
 msg_a20:      db "A20 ", 0
 msg_e820:     db "E820 ", 0
+msg_fat:      db "FAT ",0
 msg_no_lm:    db "FEHLER: CPU ohne Long Mode", 13, 10, 0
 msg_no_a20:   db "FEHLER: A20", 13, 10, 0
 msg_no_e820:  db "FEHLER: E820", 13, 10, 0
+msg_no_fat:   db "FEHLER: keine FAT32-Partition", 13, 10, 0
+
+align 4
+dap:                                ; Disk Address Packet
+    db 0x10, 0
+    dw 0                            ; Sektoren
+    dw 0, 0                         ; Offset, Segment
+    dq 0                            ; LBA
 
 e820_buf:     times 24 db 0
+secbuf:       times 512 db 0        ; VBR/BPB
+fatbuf:       times 512 db 0        ; Cache fuer einen FAT-Sektor
 
 asm_end:
 

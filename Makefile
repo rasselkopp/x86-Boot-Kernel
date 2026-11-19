@@ -41,10 +41,16 @@ $(BUILD)/stage1.bin: boot/bios/stage1.asm $(BUILD)/bootlayout.inc
 $(BUILD)/stage2.bin: boot/bios/stage2.asm $(BUILD)/bootlayout.inc
 	$(NASM) -f bin -I$(BUILD)/ -o $@ $<
 
-$(BUILD)/disk.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin
+# --- Hybrid-Image: MBR | Stage 2 | FAT32-Partition ab LBA PART_START ----------
+$(BUILD)/esp.img: $(BUILD)
+	dd if=/dev/zero of=$@ bs=512 count=$(ESP_SECTORS) status=none
+	mkfs.fat -F 32 -s 1 -n MYKERNEL $@ > /dev/null
+
+$(BUILD)/disk.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/esp.img
 	dd if=/dev/zero of=$@ bs=512 count=$(DISK_SECTORS) status=none
 	dd if=$(BUILD)/stage1.bin of=$@ bs=512 count=1 conv=notrunc status=none
-	dd if=$(BUILD)/stage2.bin of=$@ bs=512 seek=$(STAGE2_LBA) conv=notrunc status=none	
+	dd if=$(BUILD)/stage2.bin of=$@ bs=512 seek=$(STAGE2_LBA) conv=notrunc status=none
+	dd if=$(BUILD)/esp.img    of=$@ bs=512 seek=$(PART_START) conv=notrunc status=none	
 clean:
 	rm -rf $(BUILD)
 
