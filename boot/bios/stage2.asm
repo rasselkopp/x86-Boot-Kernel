@@ -63,6 +63,11 @@ start:
     mov si, msg_fat
     call puts
 
+    call fat32_find_kernel
+    jc   .no_kernel
+    mov si, msg_kernel
+    call puts
+
     jmp schleife
 
 .no_lm:     mov  si, msg_no_lm
@@ -72,6 +77,8 @@ start:
 .no_e820:   mov si, msg_no_e820
             jmp fatal
 .no_fat:    mov  si, msg_no_fat
+            jmp  fatal
+.no_kernel: mov  si, msg_no_kernel
             jmp  fatal
 
 schleife:
@@ -430,6 +437,118 @@ fat32_init:
     stc
     ret
 
+; EAX = Cluster -> ganzer Cluster nach BOUNCE_ADDR. CF=1 Fehler. Register bleiben.
+read_cluster:
+    push es
+    pushad
+    sub  eax, 2
+    movzx ecx, byte [spc]
+    mul  ecx
+    add  eax, [data_lba]
+    mov  bx, BOUNCE_SEG
+    mov  es, bx
+    xor  bx, bx
+    call read_sectors               ; CX = spc
+    popad
+    pop  es
+    ret
+
+; EAX = Cluster -> EAX = naechster Cluster (28 Bit). CF=1 Fehler.
+fat_next:
+    push ebx
+    push ecx
+    push edx
+    mov  ebx, eax
+    shr  eax, 7                     ; 128 Eintraege je 512-Byte-Sektor
+    add  eax, [fat_lba]
+    cmp  eax, [fat_cached]
+    je   .have
+    mov  [fat_cached], eax
+    push ebx
+    mov  bx, fatbuf
+    mov  cx, 1
+    call read_sectors
+    pop  ebx
+    jc   .err
+.have:
+    and  ebx, 127
+    mov  eax, [fatbuf + ebx * 4]
+    and  eax, 0x0FFFFFFF
+    pop  edx
+    pop  ecx
+    pop  ebx
+    clc
+    ret
+.err:
+    mov  dword [fat_cached], 0xFFFFFFFF
+    pop  edx
+    pop  ecx
+    pop  ebx
+    stc
+    ret
+
+; Sucht "KERNEL  ELF" im Wurzelverzeichnis (nur 8.3-Eintraege).
+; Rueckgabe: file_cluster, file_size.  CF=1 nicht gefunden/Fehler.
+fat32_find_kernel:
+    mov  eax, [root_cluster]
+.cluster:
+    mov  [cur_cluster], eax
+    call read_cluster
+    jc   .err
+    push es
+    mov  ax, BOUNCE_SEG
+    mov  es, ax
+    xor  di, di
+    movzx cx, byte [spc]
+    shl  cx, 4                      ; Eintraege je Cluster = spc * 512 / 32
+.entry:
+    mov  al, [es:di]
+    test al, al
+    jz   .notfound                  ; 0x00 = Ende des Verzeichnisses
+    cmp  al, 0xE5
+    je   .skip                      ; geloescht
+    mov  al, [es:di + 11]
+    and  al, 0x3F
+    cmp  al, 0x0F
+    je   .skip                      ; Long-File-Name-Eintrag
+    test al, 0x18                   ; Verzeichnis / Volume-Label
+    jnz  .skip
+    push cx
+    push di
+    mov  si, kernel_name
+    mov  cx, 11
+    repe cmpsb                      ; [ds:si] <-> [es:di]
+    pop  di
+    pop  cx
+    je   .found
+.skip:
+    add  di, 32
+    loop .entry
+    pop  es
+    mov  eax, [cur_cluster]         ; naechster Cluster des Verzeichnisses
+    call fat_next
+    jc   .err
+    cmp  eax, 0x0FFFFFF8
+    jae  .err                       ; Kettenende ohne Treffer
+    cmp  eax, 2
+    jb   .err
+    jmp  .cluster
+.found:
+    movzx eax, word [es:di + 0x14]  ; Cluster high
+    shl  eax, 16
+    mov  ax, [es:di + 0x1A]         ; Cluster low
+    mov  [file_cluster], eax
+    mov  eax, [es:di + 0x1C]
+    mov  [file_size], eax
+    pop  es
+    clc
+    ret
+.notfound:
+    pop  es
+.err:
+    stc
+    ret
+
 boot_drive:   db 0
 spc:          db 0
 e820_count:   dw 0
@@ -437,17 +556,24 @@ part_lba:     dd 0
 fat_lba:      dd 0
 data_lba:     dd 0
 root_cluster: dd 0
+cur_cluster:  dd 0
+file_cluster: dd 0
 fat_cached:   dd 0xFFFFFFFF
+file_size:    dd 0
+
+kernel_name:  db "KERNEL  ELF"
 
 msg_banner:   db "Stage2 ", 0
 msg_cpuid:    db "CPUID ok ", 0
 msg_a20:      db "A20 ", 0
 msg_e820:     db "E820 ", 0
 msg_fat:      db "FAT ",0
+msg_kernel:   db "KERNEL ",0
 msg_no_lm:    db "FEHLER: CPU ohne Long Mode", 13, 10, 0
 msg_no_a20:   db "FEHLER: A20", 13, 10, 0
 msg_no_e820:  db "FEHLER: E820", 13, 10, 0
 msg_no_fat:   db "FEHLER: keine FAT32-Partition", 13, 10, 0
+msg_no_kernel: db "FEHLER: KERNEL.ELF nicht gefunden", 13, 10, 0
 
 align 4
 dap:                                ; Disk Address Packet

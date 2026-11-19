@@ -41,10 +41,15 @@ $(BUILD)/stage1.bin: boot/bios/stage1.asm $(BUILD)/bootlayout.inc
 $(BUILD)/stage2.bin: boot/bios/stage2.asm $(BUILD)/bootlayout.inc
 	$(NASM) -f bin -I$(BUILD)/ -o $@ $<
 
+# --- Dummy File -------------------------------------------------------------
+$(BUILD)/dummy_kernel: | $(BUILD)
+	echo "Das ist mein dummy Kernel\n" > $@
+
 # --- Hybrid-Image: MBR | Stage 2 | FAT32-Partition ab LBA PART_START ----------
-$(BUILD)/esp.img: $(BUILD)
+$(BUILD)/esp.img: $(BUILD)/dummy_kernel
 	dd if=/dev/zero of=$@ bs=512 count=$(ESP_SECTORS) status=none
 	mkfs.fat -F 32 -s 1 -n MYKERNEL $@ > /dev/null
+	mcopy -i $@ $< ::KERNEL.ELF
 
 $(BUILD)/disk.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/esp.img
 	dd if=/dev/zero of=$@ bs=512 count=$(DISK_SECTORS) status=none
