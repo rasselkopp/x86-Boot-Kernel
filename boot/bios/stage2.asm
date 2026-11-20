@@ -21,6 +21,10 @@
 [bits 16]
 [org STAGE2_ADDR]
 
+%define SEL_CODE32  0x08
+%define SEL_DATA32  0x10
+%define SEL_CODE64  0x18
+
 ; =============================================================================
 ; Einstieg
 ; =============================================================================
@@ -68,7 +72,25 @@ start:
     mov si, msg_kernel
     call puts
 
-    jmp schleife
+    call load_kernel
+    jc   .no_load
+    mov si, msg_load
+    call puts
+
+.Delay:
+    mov ah, 00h
+    int 1Ah             ; BIOS-Ticks lesen
+    mov bx, dx          ; Start-Tick merken
+
+.wait:
+    mov ah, 00h
+    int 1Ah             ; aktuelle BIOS-Ticks lesen
+
+    sub dx, bx
+    cmp dx, 36          ; ca. 2 Sekunden
+    jb .wait
+
+    jmp enter_long_mode 
 
 .no_lm:     mov  si, msg_no_lm
             jmp  fatal
@@ -80,11 +102,10 @@ start:
             jmp  fatal
 .no_kernel: mov  si, msg_no_kernel
             jmp  fatal
+.no_load:   mov  si, msg_no_load
+            jmp  fatal
 
-schleife:
-	nop
-	nop
-	jmp schleife
+
 
 fatal:                              ; SI = Meldung
     call puts
@@ -378,6 +399,50 @@ read_sectors:
     ret
 
 ; =============================================================================
+; Unreal Mode: FS/GS bekommen ein 4-GiB-Limit, danach geht [fs:esi] bis 4 GiB.
+; Aufrufer hat Interrupts gesperrt. Alle Register bleiben erhalten.
+; (Wird bei jedem Kopiervorgang neu gesetzt: BIOS/SMM duerfen das Limit
+;  zwischendurch zuruecksetzen.)
+; =============================================================================
+enter_unreal:
+    push eax
+    lgdt [gdt_desc]
+    mov  eax, cr0
+    or   al, 1
+    mov  cr0, eax
+    jmp  short $ + 2                ; Prefetch-Queue leeren
+    mov  ax, SEL_DATA32
+    mov  fs, ax
+    mov  gs, ax
+    mov  eax, cr0
+    and  al, 0xFE
+    mov  cr0, eax
+    jmp  short $ + 2
+    pop  eax
+    ret
+
+; ESI = Quelle (linear), EDI = Ziel (linear), ECX = Bytes.  Register bleiben erhalten.
+; Kopiert auf 4 Byte aufgerundet.
+copy_to_high:
+    pushfd
+    pushad
+    cli
+    call enter_unreal
+    add  ecx, 3
+    shr  ecx, 2
+    jz   .done
+.l: mov  eax, [fs:esi]
+    mov  [fs:edi], eax
+    add  esi, 4
+    add  edi, 4
+    dec  ecx
+    jnz  .l
+.done:
+    popad
+    popfd
+    ret
+
+; =============================================================================
 ; FAT32
 ; =============================================================================
 ; Sucht in der MBR-Partitionstabelle (Stage 1 liegt noch bei 0x7C00) die erste
@@ -549,6 +614,150 @@ fat32_find_kernel:
     stc
     ret
 
+; Liest die Datei (file_cluster/file_size) cluster-weise nach STAGING_ADDR.
+; CF=1 Fehler.
+load_kernel:
+    mov  eax, [file_size]
+    test eax, eax
+    jz   .err
+    cmp  eax, STAGING_MAX
+    ja   .err
+    mov  [remain], eax
+    mov  dword [dest], STAGING_ADDR
+    mov  eax, [file_cluster]
+    cmp  eax, 2
+    jb   .err
+.loop:
+    mov  [cur_cluster], eax
+    call read_cluster
+    jc   .err
+    movzx ecx, byte [spc]
+    shl  ecx, 9                     ; Bytes je Cluster
+    mov  eax, [remain]
+    cmp  eax, ecx
+    jae  .full
+    mov  ecx, eax                   ; letzter, teilweise gefuellter Cluster
+.full:
+    mov  esi, BOUNCE_ADDR
+    mov  edi, [dest]
+    call copy_to_high               ; erhaelt ESI/EDI/ECX
+    add  [dest], ecx
+    sub  [remain], ecx
+    jz   .done
+    mov  eax, [cur_cluster]
+    call fat_next
+    jc   .err
+    cmp  eax, 0x0FFFFFF8
+    jae  .err                       ; Kette endet, Daten fehlen noch
+    cmp  eax, 2
+    jb   .err
+    jmp  .loop
+.done:
+    clc
+    ret
+.err:
+    stc
+    ret
+
+; =============================================================================
+; Real Mode -> Protected Mode -> Long Mode
+; =============================================================================
+enter_long_mode:
+    cli
+    lgdt [gdt_desc]
+    mov  eax, cr0
+    or   eax, 1                     ; PE
+    mov  cr0, eax
+    jmp  dword SEL_CODE32:pm32
+
+[bits 32]
+
+pm32:
+    mov  ax, SEL_DATA32
+    mov  ds, ax
+    mov  es, ax
+    mov  fs, ax
+    mov  gs, ax
+    mov  ss, ax
+    mov  esp, BOOT_STACK_TOP
+
+    ; --- Boot-Page-Tables: PML4 -> PDPT -> PD (512 x 2 MiB = erste 1 GiB, Identity) ---
+    mov  edi, BOOT_PT_ADDR
+    xor  eax, eax
+    mov  ecx, (3 * 4096) / 4
+    rep  stosd
+    mov  dword [BOOT_PT_ADDR + 0x0000], (BOOT_PT_ADDR + 0x1000) | 3
+    mov  dword [BOOT_PT_ADDR + 0x1000], (BOOT_PT_ADDR + 0x2000) | 3
+    mov  edi, BOOT_PT_ADDR + 0x2000
+    mov  eax, 0x83                  ; P | RW | PS (2-MiB-Seite)
+    mov  ecx, 512
+
+.pd:
+    mov  [edi], eax
+    add  eax, 0x200000
+    add  edi, 8                     ; obere 32 Bit bleiben 0 (Tabelle ist genullt)
+    loop .pd
+
+    cld
+    xor eax,eax
+    mov ecx,40 * 25         ;clean view
+    mov edi,0xB8000
+    rep stosd    
+
+    mov  eax, cr4
+    or   eax, 1 << 5                ; PAE
+    mov  cr4, eax
+    mov  eax, BOOT_PT_ADDR
+    mov  cr3, eax
+    mov  ecx, 0xC0000080            ; IA32_EFER
+    rdmsr
+    or   eax, 1 << 8                ; LME
+    wrmsr
+    mov  eax, cr0
+    or   eax, 1 << 31               ; PG  -> Long Mode (kompatibel) aktiv
+    mov  cr0, eax
+    jmp  SEL_CODE64:lm64
+
+[bits 64]
+lm64:
+    cli
+    cld
+    lea rsi, [message_64] 
+    mov eax, 0xb8000
+    mov rdi, rax
+    mov ah,0x02
+.next:
+    lodsb
+    test al,al
+    jz .ende
+    stosw
+    jmp .next
+.ende:
+   
+
+schleife:
+    nop
+    nop
+    jmp schleife
+
+message_64: db "Hier ist 64 bit ",0 
+
+; =============================================================================
+; Daten (in 16-Bit-Code referenziert -> hinter dem Code, aber noch im ASM-Teil)
+; =============================================================================
+[bits 16]
+
+align 8
+gdt:
+    dq 0x0000000000000000           ; 0x00 Null
+    dq 0x00CF9A000000FFFF           ; 0x08 Code32: Basis 0, Limit 4 GiB, flach
+    dq 0x00CF92000000FFFF           ; 0x10 Data32: Basis 0, Limit 4 GiB, flach
+    dq 0x00AF9A000000FFFF           ; 0x18 Code64: L=1 (Basis/Limit ignoriert)
+gdt_end:
+gdt_desc:
+    dw gdt_end - gdt - 1
+    dd gdt
+
 boot_drive:   db 0
 spc:          db 0
 e820_count:   dw 0
@@ -560,6 +769,8 @@ cur_cluster:  dd 0
 file_cluster: dd 0
 fat_cached:   dd 0xFFFFFFFF
 file_size:    dd 0
+remain:       dd 0
+dest:         dd 0
 
 kernel_name:  db "KERNEL  ELF"
 
@@ -569,11 +780,14 @@ msg_a20:      db "A20 ", 0
 msg_e820:     db "E820 ", 0
 msg_fat:      db "FAT ",0
 msg_kernel:   db "KERNEL ",0
+msg_load:     db "LOAD ",0
 msg_no_lm:    db "FEHLER: CPU ohne Long Mode", 13, 10, 0
 msg_no_a20:   db "FEHLER: A20", 13, 10, 0
 msg_no_e820:  db "FEHLER: E820", 13, 10, 0
 msg_no_fat:   db "FEHLER: keine FAT32-Partition", 13, 10, 0
-msg_no_kernel: db "FEHLER: KERNEL.ELF nicht gefunden", 13, 10, 0
+msg_no_kernel:db "FEHLER: KERNEL.ELF nicht gefunden", 13, 10, 0
+msg_no_load:  db "FEHLER: KERNEL.ELF nicht geladen",13, 10, 0
+
 
 align 4
 dap:                                ; Disk Address Packet
