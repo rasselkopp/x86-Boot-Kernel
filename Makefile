@@ -25,6 +25,24 @@ PART_START   := $(call layout_val,PART_START_LBA)
 DISK_SECTORS := $(shell echo $$(( $(IMG_MB) * 2048 )))
 ESP_SECTORS  := $(shell echo $$(( $(DISK_SECTORS) - $(PART_START) )))
 
+# --- Compiler-Flags -----------------------------------------------------------
+COMMON_CFLAGS := -std=gnu17 -O2 -g -Wall -Wextra \
+                 -ffreestanding -fno-pic -fno-pie -fno-stack-protector \
+                 -fno-asynchronous-unwind-tables -fno-delete-null-pointer-checks \
+                 -fno-tree-loop-distribute-patterns \
+                 -mno-red-zone -mgeneral-regs-only \
+                 -Iinclude -Iboot/common -MMD -MP
+STAGE2_CFLAGS := $(COMMON_CFLAGS) -mcmodel=small -Iboot/bios
+
+LDFLAGS       := -nostdlib -static -z noexecstack \
+                 $(shell $(LD) --help 2>/dev/null | grep -q no-warn-rwx-segments && echo --no-warn-rwx-segments)
+
+# --- Quellen ------------------------------------------------------------------
+STAGE2_SRC := boot/bios/stage2_main.c boot/bios/console.c
+
+STAGE2_OBJ := $(patsubst %.c,$(BUILD)/stage2/%.o,$(STAGE2_SRC))
+
+# --- BUILD -------------------------------------------------------------------
 .PHONY: all clean
 all: $(BUILD)/disk.img
 
@@ -37,8 +55,19 @@ $(BUILD)/bootlayout.inc: include/bootlayout.h
 $(BUILD)/stage1.bin: boot/bios/stage1.asm $(BUILD)/bootlayout.inc
 	$(NASM) -f bin -I$(BUILD)/ -DDISK_SECTORS=$(DISK_SECTORS) -o $@ $<
 
+# --- Stage 2: C-Teil (64 Bit, flach an STAGE2C_ADDR) + asm-Teil ---------------
+$(BUILD)/stage2/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(STAGE2_CFLAGS) -c $< -o $@
+
+$(BUILD)/stage2c.elf: $(STAGE2_OBJ) boot/bios/stage2.ld
+	$(LD) $(LDFLAGS) --defsym=STAGE2C_ADDR=$(STAGE2C_ADDR) -T boot/bios/stage2.ld -o $@ $(STAGE2_OBJ)
+
+$(BUILD)/stage2c.bin: $(BUILD)/stage2c.elf
+	$(OBJCOPY) -O binary $< $@
+
 # --- Stage 2 (MBR) -----------------------------------------------------------
-$(BUILD)/stage2.bin: boot/bios/stage2.asm $(BUILD)/bootlayout.inc
+$(BUILD)/stage2.bin: boot/bios/stage2.asm $(BUILD)/bootlayout.inc $(BUILD)/stage2c.bin
 	$(NASM) -f bin -I$(BUILD)/ -o $@ $<
 
 # --- Dummy File -------------------------------------------------------------

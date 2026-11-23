@@ -720,6 +720,14 @@ pm32:
 
 [bits 64]
 lm64:
+    mov  ax, SEL_DATA32             ; in 64 Bit zaehlen Basis/Limit nicht mehr
+    mov  ds, ax
+    mov  es, ax
+    mov  fs, ax
+    mov  gs, ax
+    mov  ss, ax
+    mov  rsp, BOOT_STACK_TOP        ; 16-Byte-ausgerichtet
+
     cli
     cld
     lea rsi, [message_64] 
@@ -734,12 +742,24 @@ lm64:
     jmp .next
 .ende:
    
+    mov rcx, 0xfffffff
+.delay:
+    mov rax, 0x02
+.delay2:
+    dec rax
+    jnz .delay2
+    dec rcx
+    jnz .delay
 
-schleife:
-    nop
-    nop
-    jmp schleife
+    mov  edi, BOOTINFO_ADDR         ; 1. Argument (System-V-ABI)
+    mov  eax, STAGE2C_ADDR
+    call rax                        ; stage2_main(): kehrt nie zurueck
 
+.hang:
+    cli
+    hlt
+    jmp  .hang
+ 
 message_64: db "Hier ist 64 bit ",0 
 
 ; =============================================================================
@@ -804,6 +824,7 @@ asm_end:
 
 ; --- Platz fuer den asm-Teil: bis STAGE2C_ADDR ("TIMES value negative" = zu gross) ---
 times (STAGE2C_ADDR - STAGE2_ADDR) - ($ - $$) db 0
+incbin "stage2c.bin"                ; C-Teil, gelinkt an STAGE2C_ADDR
 
 ; --- auf STAGE2_SECTORS * 512 auffuellen ("negative" = Stage 2 passt nicht) ---
 times (STAGE2_SECTORS * 512) - ($ - $$) db 0
