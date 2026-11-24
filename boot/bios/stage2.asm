@@ -25,6 +25,12 @@
 %define SEL_DATA32  0x10
 %define SEL_CODE64  0x18
 
+; --- struct stage2_args (siehe stage2_main.c) ---
+%define ARGS_BOOT_DRIVE   (STAGE2_ARGS_ADDR + 0)
+%define ARGS_MEMMAP_COUNT (STAGE2_ARGS_ADDR + 4)
+%define ARGS_STAGING      (STAGE2_ARGS_ADDR + 8)
+%define ARGS_FILE_SIZE    (STAGE2_ARGS_ADDR + 12)
+
 ; =============================================================================
 ; Einstieg
 ; =============================================================================
@@ -77,6 +83,16 @@ start:
     mov si, msg_load
     call puts
 
+    ; --- Argumente fuer den C-Teil ---
+    movzx eax, byte [boot_drive]
+    mov  [ARGS_BOOT_DRIVE], eax
+    movzx eax, word [e820_count]
+    mov  [ARGS_MEMMAP_COUNT], eax
+    mov  dword [ARGS_STAGING], STAGING_ADDR
+    mov  eax, [file_size]
+    mov  [ARGS_FILE_SIZE], eax
+
+
 .Delay:
     mov ah, 00h
     int 1Ah             ; BIOS-Ticks lesen
@@ -90,7 +106,9 @@ start:
     cmp dx, 36          ; ca. 2 Sekunden
     jb .wait
 
+;---------------------------------------------------------------
     jmp enter_long_mode 
+;---------------------------------------------------------------
 
 .no_lm:     mov  si, msg_no_lm
             jmp  fatal

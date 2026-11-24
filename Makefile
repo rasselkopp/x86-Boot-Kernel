@@ -36,11 +36,19 @@ STAGE2_CFLAGS := $(COMMON_CFLAGS) -mcmodel=small -Iboot/bios
 
 LDFLAGS       := -nostdlib -static -z noexecstack \
                  $(shell $(LD) --help 2>/dev/null | grep -q no-warn-rwx-segments && echo --no-warn-rwx-segments)
+KERNEL_CFLAGS := $(COMMON_CFLAGS) -mcmodel=kernel
+
+LDFLAGS       := -nostdlib -static -z noexecstack \
+                 $(shell $(LD) --help 2>/dev/null | grep -q no-warn-rwx-segments && echo --no-warn-rwx-segments)
 
 # --- Quellen ------------------------------------------------------------------
-STAGE2_SRC := boot/bios/stage2_main.c boot/bios/console.c
+STAGE2_SRC := boot/bios/stage2_main.c boot/bios/console.c boot/common/memmap.c boot/common/elf64.c boot/common/mem.c
 
 STAGE2_OBJ := $(patsubst %.c,$(BUILD)/stage2/%.o,$(STAGE2_SRC))
+
+KERNEL_C_SRC := kernel/kernel.c
+KERNEL_OBJ   := $(BUILD)/kernel/entry.o \
+                $(patsubst %.c,$(BUILD)/kernel/%.o,$(KERNEL_C_SRC))
 
 # --- BUILD -------------------------------------------------------------------
 .PHONY: all clean
@@ -70,12 +78,23 @@ $(BUILD)/stage2c.bin: $(BUILD)/stage2c.elf
 $(BUILD)/stage2.bin: boot/bios/stage2.asm $(BUILD)/bootlayout.inc $(BUILD)/stage2c.bin
 	$(NASM) -f bin -I$(BUILD)/ -o $@ $<
 
-# --- Dummy File -------------------------------------------------------------
-$(BUILD)/dummy_kernel: | $(BUILD)
-	echo "Das ist mein dummy Kernel\n" > $@
+# --- Kernel (Higher Half, ELF64) ----------------------------------------------
+$(BUILD)/kernel/entry.o: kernel/entry.asm
+	@mkdir -p $(dir $@)
+	$(NASM) -f elf64 -o $@ $<
+
+$(BUILD)/kernel/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(KERNEL_CFLAGS) -c $< -o $@
+
+$(BUILD)/kernel.elf: $(KERNEL_OBJ) linker/kernel.ld
+	$(LD) $(LDFLAGS) -z max-page-size=0x1000 -T linker/kernel.ld -o $@ $(KERNEL_OBJ)
+
+$(BUILD)/kernel.stripped.elf: $(BUILD)/kernel.elf
+	$(STRIP) --strip-debug -o $@ $<
 
 # --- Hybrid-Image: MBR | Stage 2 | FAT32-Partition ab LBA PART_START ----------
-$(BUILD)/esp.img: $(BUILD)/dummy_kernel
+$(BUILD)/esp.img: $(BUILD)/kernel.stripped.elf
 	dd if=/dev/zero of=$@ bs=512 count=$(ESP_SECTORS) status=none
 	mkfs.fat -F 32 -s 1 -n MYKERNEL $@ > /dev/null
 	mcopy -i $@ $< ::KERNEL.ELF

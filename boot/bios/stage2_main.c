@@ -12,13 +12,67 @@
 #include "bootinfo.h"
 #include "bootlayout.h"
 #include "console.h"
+#include "lowmem.h"
+#include "memmap.h"
+#include "elf64.h"
 
+struct stage2_args{                 /* von stage2.asm geschrieben (STAGE2_ARGS_ADDR) */
+    uint32_t boot_drive;
+    uint32_t memmap_count;
+    uint32_t staging_base;
+    uint32_t kernel_file_size;
+};
+
+__attribute__((noreturn)) static void fatal(const char *msg)
+{
+    con_puts("\nFATAL: ");
+    con_puts(msg);
+    con_putc('\n');
+    for (;;) __asm__ volatile("cli; hlt");
+}
 
 /* .text.entry: das Linker-Script legt diese Funktion an STAGE2C_ADDR. */
 __attribute__((section(".text.entry"), noreturn, used))
 void stage2_main(uint64_t bootinfo_addr)
 {
     con_puts("Hier stage2_main_C\n");
+
+    struct boot_info * bi = phys_ptr(bootinfo_addr);
+    const struct stage2_args * args = phys_ptr(STAGE2_ARGS_ADDR);
+    const struct mem_entry * map = phys_ptr(MEMMAP_ADDR);
+
+    if( (long)bi != BOOTINFO_ADDR){
+	fatal("BOOTINFO_ADDR FAILED\n");
+    }
+    con_puts("BOOTINFO_ADDR SUCCESSFUL\n");
+
+    if( (*args).memmap_count == 0 || (*args).memmap_count > MEMMAP_MAX ){
+    	uint64_t hilf = (*args).memmap_count;
+	con_puthex(hilf);
+	fatal("MEMMAP COUNT NOT VALID\n");
+    }
+
+    if( !memmap_range_is_free( map, (*args).memmap_count, (*args).staging_base, (*args).kernel_file_size) ){
+    	fatal("MEMMAP TEST FAILED\n");
+    }
+    con_puts("MEMMAP TEST SUCCESSFUL\n");
+
+    struct elf64_params ep = {
+        .file        = (const void *)(uintptr_t)args->staging_base,
+        .file_size   = args->kernel_file_size,
+        .min_phys    = KERNEL_PHYS_MIN,
+        .max_phys    = KERNEL_PHYS_MAX,
+        .virt_offset = KERNEL_VIRT_BASE,
+        .avoid_base  = args->staging_base,
+        .avoid_len   = args->kernel_file_size,
+        .map         = map,
+        .map_count   = args->memmap_count,
+    };
+
+    struct elf64_info info;
+    enum elf64_status st = elf64_load(&ep, &info);
+    if (st != ELF_OK) fatal(elf64_strerror(st));
+    con_puts("LOAD EFL KERNEL SUCCESSFUL");
 
     while(1){}
 }
