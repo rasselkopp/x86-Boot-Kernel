@@ -12,6 +12,7 @@ IMG_MB       ?= 64
 NASM         ?= nasm
 CC           ?= gcc
 LD           ?= ld
+LLD          ?= lld-link-20
 OBJCOPY      ?= objcopy
 STRIP        ?= strip
 QEMU         ?= qemu-system-x86_64
@@ -42,7 +43,7 @@ LDFLAGS       := -nostdlib -static -z noexecstack \
                  $(shell $(LD) --help 2>/dev/null | grep -q no-warn-rwx-segments && echo --no-warn-rwx-segments)
 
 # --- Quellen ------------------------------------------------------------------
-STAGE2_SRC := boot/bios/stage2_main.c boot/bios/console.c boot/common/memmap.c boot/common/elf64.c boot/common/mem.c
+STAGE2_SRC := boot/bios/stage2_main.c boot/bios/console.c boot/common/memmap.c boot/common/elf64.c boot/common/mem.c boot/bios/rsdp.c boot/common/paging.c
 
 STAGE2_OBJ := $(patsubst %.c,$(BUILD)/stage2/%.o,$(STAGE2_SRC))
 
@@ -62,6 +63,13 @@ $(BUILD)/bootlayout.inc: include/bootlayout.h
 # --- Stage 1 (MBR) ------------------------------------------------------------
 $(BUILD)/stage1.bin: boot/bios/stage1.asm $(BUILD)/bootlayout.inc
 	$(NASM) -f bin -I$(BUILD)/ -DDISK_SECTORS=$(DISK_SECTORS) -o $@ $<
+
+# --- UEFI asm -----------------------------------------------------------------
+$(BUILD)/efi.obj: boot/uefi/efi.asm
+	$(NASM) -f win64 -I$(BUILD)/ -o $@ $<
+
+$(BUILD)/BOOTX64.EFI: $(BUILD)/efi.obj
+	$(LLD) /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:x64 /out:$@ $<
 
 # --- Stage 2: C-Teil (64 Bit, flach an STAGE2C_ADDR) + asm-Teil ---------------
 $(BUILD)/stage2/%.o: %.c
@@ -94,10 +102,12 @@ $(BUILD)/kernel.stripped.elf: $(BUILD)/kernel.elf
 	$(STRIP) --strip-debug -o $@ $<
 
 # --- Hybrid-Image: MBR | Stage 2 | FAT32-Partition ab LBA PART_START ----------
-$(BUILD)/esp.img: $(BUILD)/kernel.stripped.elf
+$(BUILD)/esp.img: $(BUILD)/kernel.stripped.elf $(BUILD)/BOOTX64.EFI
 	dd if=/dev/zero of=$@ bs=512 count=$(ESP_SECTORS) status=none
 	mkfs.fat -F 32 -s 1 -n MYKERNEL $@ > /dev/null
-	mcopy -i $@ $< ::KERNEL.ELF
+	mcopy -i $@ $(BUILD)/kernel.stripped.elf ::KERNEL.ELF
+	mmd   -i $@ ::EFI ::EFI/BOOT
+	mcopy -i $@ build/BOOTX64.EFI ::EFI/BOOT/BOOTX64.EFI		
 
 $(BUILD)/disk.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/esp.img
 	dd if=/dev/zero of=$@ bs=512 count=$(DISK_SECTORS) status=none

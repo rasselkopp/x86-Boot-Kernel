@@ -45,7 +45,7 @@ __attribute__((noreturn)) void kernel_main(uint64_t boot_info_phys)
     for (unsigned i = 0; i < 80 * 25; i++) vga[i] = 0x0720;
     vga_pos = 0;
 
-    puts("MyKernel: Higher Half erreicht\n");
+    puts("MyKernel: reached Higher Half\n");
     
     halt();
 }

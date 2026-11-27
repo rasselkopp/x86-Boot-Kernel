@@ -15,6 +15,9 @@
 #include "lowmem.h"
 #include "memmap.h"
 #include "elf64.h"
+#include "mem.h"
+#include "rsdp.h"
+#include "paging.h"
 
 struct stage2_args{                 /* von stage2.asm geschrieben (STAGE2_ARGS_ADDR) */
     uint32_t boot_drive;
@@ -35,16 +38,20 @@ __attribute__((noreturn)) static void fatal(const char *msg)
 __attribute__((section(".text.entry"), noreturn, used))
 void stage2_main(uint64_t bootinfo_addr)
 {
-    con_puts("Hier stage2_main_C\n");
-
     struct boot_info * bi = phys_ptr(bootinfo_addr);
     const struct stage2_args * args = phys_ptr(STAGE2_ARGS_ADDR);
     const struct mem_entry * map = phys_ptr(MEMMAP_ADDR);
+    uint64_t cr3 = 0;
+    volatile int64_t delay = 0x4fffff;
 
-    if( (long)bi != BOOTINFO_ADDR){
+    con_puts("Hier stage2_main_C\n");
+
+    if( bootinfo_addr != BOOTINFO_ADDR){
 	fatal("BOOTINFO_ADDR FAILED\n");
     }
-    con_puts("BOOTINFO_ADDR SUCCESSFUL\n");
+    con_puts("BOOTINFO_ADDR SUCCESSFUL: ");
+    con_puthex((uint64_t)bi);
+    con_puts("\n");
 
     if( (*args).memmap_count == 0 || (*args).memmap_count > MEMMAP_MAX ){
     	uint64_t hilf = (*args).memmap_count;
@@ -72,7 +79,40 @@ void stage2_main(uint64_t bootinfo_addr)
     struct elf64_info info;
     enum elf64_status st = elf64_load(&ep, &info);
     if (st != ELF_OK) fatal(elf64_strerror(st));
-    con_puts("LOAD EFL KERNEL SUCCESSFUL");
 
-    while(1){}
+    con_puts("Kernel geladen: phys "); con_puthex(info.phys_lo);
+    con_puts(" .. ");                  con_puthex(info.phys_hi);
+    con_puts("\nEntry (virt)  : ");    con_puthex(info.entry);
+    con_putc('\n');
+
+    memset(bi, 0, sizeof *bi);
+
+    bi->magic         = BOOTINFO_MAGIC;
+    bi->version       = BOOTINFO_VERSION;
+    bi->size          = sizeof *bi;
+    bi->boot_method   = BOOT_METHOD_BIOS;
+    bi->mem_map       = MEMMAP_ADDR;
+    bi->mem_map_count = args->memmap_count;
+    bi->rsdp          = rsdp_find_bios();
+    bi->kernel_phys   = info.phys_lo;
+    bi->kernel_size   = info.phys_hi - info.phys_lo;
+    /* bi->fb bleibt 0: VBE/GOP folgt spaeter. */
+
+    cr3 = paging_build_boot_tables((void *)FINAL_PT_ADDR);
+
+    con_puts("Sprung in den Kernel...\n");
+
+    while(delay > 0){delay--;} 
+
+    /* Identity-Map bleibt in den neuen Tabellen erhalten -> der CR3-Wechsel
+     * ist hier gefahrlos (Code, Stack und Daten liegen unter 1 GiB). */
+    __asm__ volatile(
+        "cli\n\t"
+        "mov %[cr3], %%cr3\n\t"
+        "jmp *%[entry]\n\t"
+        :
+        : [cr3] "r"(cr3), [entry] "r"(info.entry), "D"((uint64_t)BOOTINFO_ADDR)
+        : "memory");
+    __builtin_unreachable();
+
 }
