@@ -2,6 +2,7 @@
 default rel
 
 %include "include/efi.inc"
+extern loader_main              ; in loader.c (Windows-x64-Konvention)
 global efi_main
 
 section .text
@@ -12,17 +13,16 @@ efi_main:
     ; RDX enthält EFI_SYSTEM_TABLE*
     ; 32 Byte Shadow Space reservieren.
     ; RCX = This-Zeiger des Protokolls
+    ; RAX = Zeiger auf Protokollendpunkt
     ; RDX = Zeiger auf den UTF-16-Text
     ; EFI_SUCCESS = 0
 
     push rbx
+    push rcx
     push rdx
     mov rbx, rdx
     sub rsp,32
-    mov rax, [rbx + EFI_SYSTEM_TABLE.BootServices]
-    mov rax, [rax + EFI_BOOT_SERVICES.Stall] 
-    mov ecx, 2000000
-    call rax    
+        
 
     mov rax, [rbx + EFI_SYSTEM_TABLE.ConOut]
     mov rcx, rax
@@ -102,6 +102,20 @@ dey:
     mov rax, [rax + EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL.OutputString]
     lea rdx, [rsp + 32]
     call rax     
+
+    mov rax, [rbx + EFI_SYSTEM_TABLE.BootServices]
+    mov rax, [rax + EFI_BOOT_SERVICES.Stall] 
+    mov ecx, 2000000
+    call rax  
+
+    add rsp, 80
+    pop rdx
+    pop rcx
+    pop rbx
+    sub rsp, 32
+
+    call loader_main
+    add rsp, 32 
 
 .hang:
     hlt

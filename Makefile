@@ -13,6 +13,7 @@ NASM         ?= nasm
 CC           ?= gcc
 LD           ?= ld
 LLD          ?= lld-link-20
+CLANG        ?= clang-20
 OBJCOPY      ?= objcopy
 STRIP        ?= strip
 QEMU         ?= qemu-system-x86_64
@@ -42,6 +43,10 @@ KERNEL_CFLAGS := $(COMMON_CFLAGS) -mcmodel=kernel
 LDFLAGS       := -nostdlib -static -z noexecstack \
                  $(shell $(LD) --help 2>/dev/null | grep -q no-warn-rwx-segments && echo --no-warn-rwx-segments)
 
+UEFI_CFLAGS   := --target=x86_64-unknown-windows -std=gnu17 -O2 -Wall -Wextra \
+               -ffreestanding -fshort-wchar -mno-red-zone -fno-stack-protector \
+               -fno-builtin -Iboot/uefi -Iinclude -Iboot/common
+
 # --- Quellen ------------------------------------------------------------------
 STAGE2_SRC := boot/bios/stage2_main.c boot/bios/console.c boot/common/memmap.c boot/common/elf64.c boot/common/mem.c boot/bios/rsdp.c boot/common/paging.c
 
@@ -68,8 +73,12 @@ $(BUILD)/stage1.bin: boot/bios/stage1.asm $(BUILD)/bootlayout.inc
 $(BUILD)/efi.obj: boot/uefi/efi.asm
 	$(NASM) -f win64 -I$(BUILD)/ -o $@ $<
 
-$(BUILD)/BOOTX64.EFI: $(BUILD)/efi.obj
-	$(LLD) /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:x64 /out:$@ $<
+$(BUILD)/uefi/loader.obj: boot/uefi/loader.c boot/uefi/efi.h
+	@mkdir -p $(dir $@)
+	$(CLANG) $(UEFI_CFLAGS) -c $< -o $@
+
+$(BUILD)/BOOTX64.EFI: $(BUILD)/efi.obj $(BUILD)/uefi/loader.obj
+	$(LLD) /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:x64 /out:$@ $^
 
 # --- Stage 2: C-Teil (64 Bit, flach an STAGE2C_ADDR) + asm-Teil ---------------
 $(BUILD)/stage2/%.o: %.c
