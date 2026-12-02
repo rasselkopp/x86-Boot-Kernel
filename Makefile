@@ -49,8 +49,10 @@ UEFI_CFLAGS   := --target=x86_64-unknown-windows -std=gnu17 -O2 -Wall -Wextra \
 
 # --- Quellen ------------------------------------------------------------------
 STAGE2_SRC := boot/bios/stage2_main.c boot/bios/console.c boot/common/memmap.c boot/common/elf64.c boot/common/mem.c boot/bios/rsdp.c boot/common/paging.c
+UEFI_SRC := boot/uefi/loader.c boot/common/elf64.c boot/common/mem.c boot/common/memmap.c
 
 STAGE2_OBJ := $(patsubst %.c,$(BUILD)/stage2/%.o,$(STAGE2_SRC))
+UEFI_OBJ := $(patsubst %.c,$(BUILD)/uefi/%.obj,$(UEFI_SRC))
 
 KERNEL_C_SRC := kernel/kernel.c
 KERNEL_OBJ   := $(BUILD)/kernel/entry.o \
@@ -73,11 +75,13 @@ $(BUILD)/stage1.bin: boot/bios/stage1.asm $(BUILD)/bootlayout.inc
 $(BUILD)/efi.obj: boot/uefi/efi.asm
 	$(NASM) -f win64 -I$(BUILD)/ -o $@ $<
 
-$(BUILD)/uefi/loader.obj: boot/uefi/loader.c boot/uefi/efi.h
+#$(BUILD)/uefi/loader.obj: boot/uefi/loader.c boot/uefi/efi.h
+$(BUILD)/uefi/%.obj: %.c
 	@mkdir -p $(dir $@)
 	$(CLANG) $(UEFI_CFLAGS) -c $< -o $@
 
-$(BUILD)/BOOTX64.EFI: $(BUILD)/efi.obj $(BUILD)/uefi/loader.obj
+#$(BUILD)/BOOTX64.EFI: $(BUILD)/efi.obj $(BUILD)/uefi/loader.obj
+$(BUILD)/BOOTX64.EFI: $(BUILD)/efi.obj $(UEFI_OBJ)
 	$(LLD) /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:x64 /out:$@ $^
 
 # --- Stage 2: C-Teil (64 Bit, flach an STAGE2C_ADDR) + asm-Teil ---------------

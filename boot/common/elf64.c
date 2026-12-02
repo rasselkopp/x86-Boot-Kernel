@@ -21,7 +21,7 @@ static int overlaps(uint64_t a, uint64_t alen, uint64_t b, uint64_t blen)
     return a < b + blen && b < a + alen;
 }
 
-enum elf64_status elf64_load(const struct elf64_params *p, struct elf64_info *out)
+enum elf64_status elf64_check(const struct elf64_params *p, struct elf64_info *out)
 {
     if (p->file_size < sizeof(struct elf64_ehdr)) return ELF_ERR_TOO_SMALL;
     const struct elf64_ehdr *eh = p->file;
@@ -69,7 +69,17 @@ enum elf64_status elf64_load(const struct elf64_params *p, struct elf64_info *ou
     if (!nload)    return ELF_ERR_NO_LOAD;
     if (!entry_ok) return ELF_ERR_ENTRY;
 
-    /* ---- Pass 2: kopieren + .bss nullen ---- */
+    out->entry = eh->e_entry;
+    out->phys_lo = lo;
+    out->phys_hi = hi;
+    return ELF_OK;
+}
+
+void elf64_copy(const struct elf64_params *p)
+{
+    const struct elf64_ehdr *eh = p->file;
+
+    /* kopieren + .bss nullen */
     for (unsigned i = 0; i < eh->e_phnum; i++) {
         const struct elf64_phdr *ph = phdr_at(p, eh, i);
         if (ph->p_type != PT_LOAD || ph->p_memsz == 0) continue;
@@ -77,11 +87,13 @@ enum elf64_status elf64_load(const struct elf64_params *p, struct elf64_info *ou
         memcpy(dst, (const uint8_t *)p->file + ph->p_offset, ph->p_filesz);
         memset(dst + ph->p_filesz, 0, ph->p_memsz - ph->p_filesz);
     }
+}
 
-    out->entry = eh->e_entry;
-    out->phys_lo = lo;
-    out->phys_hi = hi;
-    return ELF_OK;
+enum elf64_status elf64_load(const struct elf64_params *p, struct elf64_info *out)
+{
+    enum elf64_status st = elf64_check(p, out);
+    if (st == ELF_OK) elf64_copy(p);
+    return st;
 }
 
 const char *elf64_strerror(enum elf64_status s)

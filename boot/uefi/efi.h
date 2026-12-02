@@ -38,11 +38,19 @@ struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
 };
 
 #define EfiLoaderData 2                       /* EFI_MEMORY_TYPE */
+/* EFI_ALLOCATE_TYPE */
+#define AllocateAnyPages    0
+#define AllocateMaxAddress  1
+#define AllocateAddress     2
+
 
 typedef struct {
     EFI_TABLE_HEADER Hdr;                                                    /*   0 */
     void *RaiseTPL, *RestoreTPL;                                             /*  24, 32 */
-    void *AllocatePages, *FreePages, *GetMemoryMap;                          /*  40, 48, 56 */
+       EFI_STATUS (EFIAPI *AllocatePages)(UINT32 Type, UINT32 MemoryType,
+                                       UINTN Pages, UINT64 *Memory);          /*  40 */
+    EFI_STATUS (EFIAPI *FreePages)(UINT64 Memory, UINTN Pages);              /*  48 */
+    void *GetMemoryMap;                                                      /*  56 */
     EFI_STATUS (EFIAPI *AllocatePool)(UINT32 PoolType, UINTN Size, void **Buffer);  /* 64 */
     EFI_STATUS (EFIAPI *FreePool)(void *Buffer);                             /*  72 */
     void *CreateEvent, *SetTimer, *WaitForEvent, *SignalEvent,
@@ -126,6 +134,8 @@ static const EFI_GUID EFI_FILE_INFO_GUID =
 _Static_assert(offsetof(EFI_SYSTEM_TABLE, ConOut) == 64, "ConOut");
 _Static_assert(offsetof(EFI_SYSTEM_TABLE, BootServices) == 96, "BootServices");
 _Static_assert(offsetof(EFI_BOOT_SERVICES, AllocatePool) == 64, "AllocatePool");
+_Static_assert(offsetof(EFI_BOOT_SERVICES, AllocatePages) == 40, "AllocatePages");
+_Static_assert(offsetof(EFI_BOOT_SERVICES, FreePages) == 48, "FreePages");
 _Static_assert(offsetof(EFI_BOOT_SERVICES, FreePool) == 72, "FreePool");
 _Static_assert(offsetof(EFI_BOOT_SERVICES, HandleProtocol) == 152, "HandleProtocol");
 _Static_assert(offsetof(EFI_BOOT_SERVICES, ExitBootServices) == 232, "ExitBootServices");

@@ -1,37 +1,40 @@
 /*
- * Minimale mem*-Funktionen. GCC darf Schleifen hier NICHT wieder in einen
- * memcpy/memset-Aufruf zurueckverwandeln (Endlosrekursion) -> Makefile setzt
- * -fno-tree-loop-distribute-patterns.
+ * Minimale mem*-Funktionen fuer den Loader (keine libc).
+ *
+ * memcpy/memset/memmove sind bewusst mit "rep movsb/stosb" geschrieben statt
+ * als C-Schleife: GCC und Clang erkennen Kopierschleifen und ersetzen sie
+ * durch einen Aufruf von memcpy -- also von sich selbst (Endlosrekursion).
+ * Inline-Assembler kann der Optimierer nicht umschreiben.
+ * (ERMS-CPUs machen "rep movsb" schnell; fuer einen Loader ist es ohnehin egal.)
  */
 #include "mem.h"
 
 void *memcpy(void *dst, const void *src, size_t n)
 {
-    unsigned char *d = dst;
-    const unsigned char *s = src;
-    while (n--) *d++ = *s++;
-    return dst;
+    void *ret = dst;
+    __asm__ volatile("rep movsb" : "+D"(dst), "+S"(src), "+c"(n) : : "memory");
+    return ret;
 }
 
 void *memmove(void *dst, const void *src, size_t n)
 {
-    unsigned char *d = dst;
-    const unsigned char *s = src;
-    if (d == s || n == 0) return dst;
-    if (d < s) {
-        while (n--) *d++ = *s++;
-    } else {
-        d += n; s += n;
-        while (n--) *--d = *--s;
+    void *ret = dst;
+    if (dst == src || n == 0) return ret;
+    if ((uintptr_t)dst < (uintptr_t)src || (uintptr_t)dst >= (uintptr_t)src + n) {
+        __asm__ volatile("rep movsb" : "+D"(dst), "+S"(src), "+c"(n) : : "memory");
+    } else {                                    /* Ziel ueberlappt hinten -> rueckwaerts */
+        dst = (char *)dst + n - 1;
+        src = (const char *)src + n - 1;
+        __asm__ volatile("std\n\trep movsb\n\tcld" : "+D"(dst), "+S"(src), "+c"(n) : : "memory");
     }
-    return dst;
+    return ret;
 }
 
 void *memset(void *dst, int c, size_t n)
 {
-    unsigned char *d = dst;
-    while (n--) *d++ = (unsigned char)c;
-    return dst;
+    void *ret = dst;
+    __asm__ volatile("rep stosb" : "+D"(dst), "+c"(n) : "a"(c) : "memory");
+    return ret;
 }
 
 int memcmp(const void *a, const void *b, size_t n)
@@ -41,3 +44,4 @@ int memcmp(const void *a, const void *b, size_t n)
         if (*x != *y) return *x < *y ? -1 : 1;
     return 0;
 }
+

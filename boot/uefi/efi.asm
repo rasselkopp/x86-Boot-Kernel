@@ -83,7 +83,7 @@ month:
     add eax, '0'
     mov word [rsp + 44], ax
     mov dword [rsp + 46], 0x20
-dey:
+day:
     movzx eax, byte [rsp + 64 + EFI_TIME.Day]
     xor rdx, rdx
     mov ecx, 10
@@ -112,10 +112,10 @@ dey:
     pop rdx
     pop rcx
     pop rbx
-    sub rsp, 32
+    sub rsp, 40
 
     call loader_main
-    add rsp, 32 
+    add rsp, 40 
 
 .hang:
     hlt

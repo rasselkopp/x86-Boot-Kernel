@@ -70,7 +70,16 @@ struct elf64_info {
     uint64_t phys_lo, phys_hi;      /* belegter phys. Bereich [lo, hi)       */
 };
 
-/* Prueft ALLES zuerst, schreibt erst danach (kein halb geladener Kernel). */
+/* Schritt 1: ELF und alle PT_LOAD-Segmente pruefen, Zielbereich bestimmen.
+ * Schreibt NICHTS. Der UEFI-Loader reserviert danach [phys_lo, phys_hi)
+ * per AllocatePages(AllocateAddress). */
+enum elf64_status elf64_check(const struct elf64_params *p, struct elf64_info *out);
+
+/* Schritt 2: Segmente an p_paddr kopieren, .bss nullen.
+ * Nur nach erfolgreichem elf64_check() mit denselben Parametern aufrufen. */
+void elf64_copy(const struct elf64_params *p);
+
+/* Prueft ALLES zuerst check + copy, schreibt erst danach (kein halb geladener Kernel). */
 enum elf64_status elf64_load(const struct elf64_params *p, struct elf64_info *out);
 const char *elf64_strerror(enum elf64_status s);
 
