@@ -20,6 +20,9 @@ typedef UINTN     EFI_STATUS;
 typedef void     *EFI_HANDLE;
 
 #define EFI_SUCCESS        0ULL
+#define EFI_ERR(n)         (0x8000000000000000ULL | (n))
+#define EFI_INVALID_PARAMETER  EFI_ERR(2)
+#define EFI_BUFFER_TOO_SMALL   EFI_ERR(5)
 #define EFI_ERROR(s)       (((EFI_STATUS)(s)) >> 63)       /* Bit 63 = Fehler */
 
 typedef struct { UINT32 a; uint16_t b, c; uint8_t d[8]; } EFI_GUID;
@@ -38,6 +41,36 @@ struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
 };
 
 #define EfiLoaderData 2                       /* EFI_MEMORY_TYPE */
+
+/* EFI_MEMORY_TYPE (Auswahl; vollstaendige Liste: Spec Kap. 7.2) */
+#define EfiReservedMemoryType       0
+#define EfiLoaderCode               1
+/* EfiLoaderData = 2 (oben) */
+#define EfiBootServicesCode         3
+#define EfiBootServicesData         4
+#define EfiRuntimeServicesCode      5
+#define EfiRuntimeServicesData      6
+#define EfiConventionalMemory       7
+#define EfiUnusableMemory           8
+#define EfiACPIReclaimMemory        9
+#define EfiACPIMemoryNVS            10
+#define EfiMemoryMappedIO           11
+#define EfiMemoryMappedIOPortSpace  12
+#define EfiPalCode                  13
+#define EfiPersistentMemory         14
+#define EfiUnacceptedMemory         15
+
+/* Ein Eintrag der UEFI-Memory-Map. ACHTUNG: Schrittweite beim Durchlaufen ist
+ * der von GetMemoryMap gelieferte DescriptorSize, NICHT sizeof() dieser Struktur. */
+typedef struct {
+    UINT32 Type;            /*  0 */
+    UINT32 Pad;             /*  4 */
+    UINT64 PhysicalStart;   /*  8 */
+    UINT64 VirtualStart;    /* 16 */
+    UINT64 NumberOfPages;   /* 24  (4-KiB-Seiten) */
+    UINT64 Attribute;       /* 32 */
+} EFI_MEMORY_DESCRIPTOR;
+
 /* EFI_ALLOCATE_TYPE */
 #define AllocateAnyPages    0
 #define AllocateMaxAddress  1
@@ -47,10 +80,12 @@ struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
 typedef struct {
     EFI_TABLE_HEADER Hdr;                                                    /*   0 */
     void *RaiseTPL, *RestoreTPL;                                             /*  24, 32 */
-       EFI_STATUS (EFIAPI *AllocatePages)(UINT32 Type, UINT32 MemoryType,
+    EFI_STATUS (EFIAPI *AllocatePages)(UINT32 Type, UINT32 MemoryType,
                                        UINTN Pages, UINT64 *Memory);          /*  40 */
     EFI_STATUS (EFIAPI *FreePages)(UINT64 Memory, UINTN Pages);              /*  48 */
-    void *GetMemoryMap;                                                      /*  56 */
+    EFI_STATUS (EFIAPI *GetMemoryMap)(UINTN *MemoryMapSize, EFI_MEMORY_DESCRIPTOR *Map,
+                                      UINTN *MapKey, UINTN *DescriptorSize,
+                                      UINT32 *DescriptorVersion);             /*  56 */
     EFI_STATUS (EFIAPI *AllocatePool)(UINT32 PoolType, UINTN Size, void **Buffer);  /* 64 */
     EFI_STATUS (EFIAPI *FreePool)(void *Buffer);                             /*  72 */
     void *CreateEvent, *SetTimer, *WaitForEvent, *SignalEvent,

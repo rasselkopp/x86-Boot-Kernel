@@ -49,7 +49,7 @@ UEFI_CFLAGS   := --target=x86_64-unknown-windows -std=gnu17 -O2 -Wall -Wextra \
 
 # --- Quellen ------------------------------------------------------------------
 STAGE2_SRC := boot/bios/stage2_main.c boot/bios/console.c boot/common/memmap.c boot/common/elf64.c boot/common/mem.c boot/bios/rsdp.c boot/common/paging.c
-UEFI_SRC := boot/uefi/loader.c boot/common/elf64.c boot/common/mem.c boot/common/memmap.c
+UEFI_SRC := boot/uefi/loader.c boot/common/elf64.c boot/common/mem.c boot/common/memmap.c boot/uefi/uefi_memmap.c
 
 STAGE2_OBJ := $(patsubst %.c,$(BUILD)/stage2/%.o,$(STAGE2_SRC))
 UEFI_OBJ := $(patsubst %.c,$(BUILD)/uefi/%.obj,$(UEFI_SRC))
@@ -59,7 +59,7 @@ KERNEL_OBJ   := $(BUILD)/kernel/entry.o \
                 $(patsubst %.c,$(BUILD)/kernel/%.o,$(KERNEL_C_SRC))
 
 # --- BUILD -------------------------------------------------------------------
-.PHONY: all clean
+.PHONY: all test clean
 all: $(BUILD)/disk.img
 
 # --- NASM-Include aus bootlayout.h erzeugen -----------------------------------
@@ -75,12 +75,11 @@ $(BUILD)/stage1.bin: boot/bios/stage1.asm $(BUILD)/bootlayout.inc
 $(BUILD)/efi.obj: boot/uefi/efi.asm
 	$(NASM) -f win64 -I$(BUILD)/ -o $@ $<
 
-#$(BUILD)/uefi/loader.obj: boot/uefi/loader.c boot/uefi/efi.h
+# --- UEFI C -------------------------------------------------------------------
 $(BUILD)/uefi/%.obj: %.c
 	@mkdir -p $(dir $@)
 	$(CLANG) $(UEFI_CFLAGS) -c $< -o $@
 
-#$(BUILD)/BOOTX64.EFI: $(BUILD)/efi.obj $(BUILD)/uefi/loader.obj
 $(BUILD)/BOOTX64.EFI: $(BUILD)/efi.obj $(UEFI_OBJ)
 	$(LLD) /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:x64 /out:$@ $^
 
@@ -127,6 +126,14 @@ $(BUILD)/disk.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/esp.img
 	dd if=$(BUILD)/stage1.bin of=$@ bs=512 count=1 conv=notrunc status=none
 	dd if=$(BUILD)/stage2.bin of=$@ bs=512 seek=$(STAGE2_LBA) conv=notrunc status=none
 	dd if=$(BUILD)/esp.img    of=$@ bs=512 seek=$(PART_START) conv=notrunc status=none	
+
+# --- Memory Test -----------------------------------------------------
+$(BUILD)/mem_test: boot/uefi/uefi_memmap_test.c boot/uefi/uefi_memmap.c
+	gcc -Iboot/uefi/ -Iinclude/ -o $@ $^
+
+test: $(BUILD)/mem_test
+	./$(BUILD)/mem_test
+
 clean:
 	rm -rf $(BUILD)
 

@@ -8,6 +8,7 @@
 #include "bootinfo.h"
 #include "bootlayout.h"      /* nur KERNEL_PHYS_MIN/MAX */
 #include "elf64.h"
+#include "uefi_memmap.h"
 
 static EFI_SYSTEM_TABLE *g_st;
 
@@ -23,6 +24,15 @@ static void put_hex(UINT64 v)
     puts16(buf);
 }
 
+static void put_dec(UINT64 v)
+{
+    CHAR16 buf[21];
+    int i = 20;
+    buf[i] = 0;
+    do { buf[--i] = (CHAR16)('0' + v % 10); v /= 10; } while (v);
+    puts16(&buf[i]);
+}
+
 /* ASCII-String (z.B. von elf64_strerror) ausgeben: jedes Zeichen auf UTF-16 erweitern. */
 static void put_ascii(const char *s)
 {
@@ -36,6 +46,7 @@ static void fail(const CHAR16 *msg, EFI_STATUS st)
     for (;;) __asm__ volatile("hlt");
 }
 
+/* Liest \KERNEL.ELF komplett in einen per AllocatePool angelegten Puffer. */
 static void *read_kernel_file(EFI_HANDLE image, UINTN *size_out)
 {
     EFI_BOOT_SERVICES *bs = g_st->BootServices;
@@ -132,6 +143,71 @@ static struct elf64_info load_kernel(const void *elf, UINTN size)
     return info;
 }
 
+/*
+ * Schritt 4: UEFI-Memory-Map holen und in struct mem_entry[] umrechnen.
+ *
+ * Reihenfolge (jeder Fehler hier ist spaeter schwer zu finden):
+ *   1. GetMemoryMap mit Groesse 0   -> EFI_BUFFER_TOO_SMALL + noetige Groesse
+ *   2. ALLE Puffer anlegen (mit Reserve!) -- jede Allokation veraendert die Map
+ *   3. GetMemoryMap fuer die echten Daten  -- zuletzt, damit MapKey stimmt
+ *   4. umrechnen (reine Rechnung, ruft keine UEFI-Dienste)
+ * In Schritt 7 folgt auf 3. direkt ExitBootServices(MapKey); dazwischen darf
+ * NICHTS ausgegeben oder allokiert werden, sonst ist der MapKey ungueltig.
+ */
+static void memory_map_step(void)
+{
+    EFI_BOOT_SERVICES *bs = g_st->BootServices;
+    UINTN map_size = 0, map_key = 0, desc_size = 0;
+    UINT32 desc_ver = 0;
+
+    EFI_STATUS st = bs->GetMemoryMap(&map_size, 0, &map_key, &desc_size, &desc_ver);
+    if (st != EFI_BUFFER_TOO_SMALL) fail(u"GetMemoryMap(Groesse)", st);
+
+    UINTN n_est   = map_size / desc_size + 16;           /* Reserve fuer neue Eintraege */
+    UINTN raw_cap = n_est * desc_size;
+
+    void *raw;
+    st = bs->AllocatePool(EfiLoaderData, raw_cap, &raw);
+    if (EFI_ERROR(st)) fail(u"AllocatePool(Map)", st);
+
+/* Ergebnisfeld fuer den Kernel: UNTER 1 GiB, denn nur dieses Fenster hat der Kernel anfangs. */
+    UINT64 out_addr = 0x3FFFFFFFULL;                     /* AllocateMaxAddress: hoechste erlaubte Endadresse */
+    st = bs->AllocatePages(AllocateMaxAddress, EfiLoaderData,
+                           (n_est * sizeof(struct mem_entry) + 4095) >> 12, &out_addr);
+    if (EFI_ERROR(st)) fail(u"AllocatePages(mem_map)", st);
+    struct mem_entry *out = (struct mem_entry *)(uintptr_t)out_addr;
+
+    map_size = raw_cap;
+    st = bs->GetMemoryMap(&map_size, raw, &map_key, &desc_size, &desc_ver);
+    if (EFI_ERROR(st)) fail(u"GetMemoryMap(Daten)", st);
+
+    uint32_t count;
+    int rc = uefi_memmap_convert(raw, map_size, desc_size, out, (uint32_t)n_est, &count);
+    if (rc != 0) fail(u"Memory-Map umrechnen", (EFI_STATUS)(uint64_t)(int64_t)rc);
+
+    /* ---- Ausgabe: Zusammenfassung + erste Eintraege ---- */
+    UINT64 free_bytes = 0, largest = 0;
+    for (uint32_t i = 0; i < count; i++)
+        if (out[i].type == MEM_FREE) {
+            free_bytes += out[i].length;
+            if (out[i].length > largest) largest = out[i].length;
+        }
+
+    puts16(u"Memory Map : "); put_dec(map_size / desc_size);
+    puts16(u" Descriptoren (je "); put_dec(desc_size); puts16(u" Byte) -> ");
+    put_dec(count); puts16(u" Eintraege @ "); put_hex(out_addr);
+    puts16(u"\r\nfrei gesamt: "); put_dec(free_bytes >> 20);
+    puts16(u" MiB, groesster Block: "); put_dec(largest >> 20); puts16(u" MiB\r\n");
+
+    static const char *const names[] = { "?", "frei", "reserviert", "ACPI reclaim", "ACPI NVS", "defekt" };
+    for (uint32_t i = 0; i < count && i < 8; i++) {
+        puts16(u"  "); put_hex(out[i].base);
+        puts16(u" +");  put_hex(out[i].length);
+        puts16(u" ");   put_ascii(names[out[i].type <= 5 ? out[i].type : 0]);
+        puts16(u"\r\n");
+    }
+}
+
 EFI_STATUS EFIAPI loader_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
 {
     g_st = st;
@@ -154,7 +230,9 @@ EFI_STATUS EFIAPI loader_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     puts16(u" .. ");          put_hex(info.phys_hi);
     puts16(u"\r\nEntry (virt): "); put_hex(info.entry);
     puts16(u"\r\nerste 8 Byte: "); put_hex(*(const UINT64 *)(uintptr_t)info.phys_lo);
- 
+    puts16(u"\r\n");
+
+    memory_map_step();
 
     for (;;) __asm__ volatile("hlt");
 
