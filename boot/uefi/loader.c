@@ -9,6 +9,8 @@
 #include "bootlayout.h"      /* nur KERNEL_PHYS_MIN/MAX */
 #include "elf64.h"
 #include "uefi_memmap.h"
+#include "uefi_info.h"
+#include "mem.h"
 
 static EFI_SYSTEM_TABLE *g_st;
 
@@ -143,6 +145,69 @@ static struct elf64_info load_kernel(const void *elf, UINTN size)
     return info;
 }
 
+/* Ergebnisse von Schritt 5; Schritt 6 kopiert sie in boot_info. */
+static struct fb_info g_fb;      /* addr == 0: kein Framebuffer */
+static UINT64         g_rsdp;    /* 0: keine ACPI-Tabelle gefunden */
+
+/*
+ * Schritt 5a: Framebuffer ueber das Graphics Output Protocol.
+ * Nicht fatal: ohne GOP (Server, "-nographic") bootet der Kernel eben ohne Grafik.
+ * Wir lassen den Modus unveraendert -- die Firmware hat schon einen sinnvollen gewaehlt.
+ */
+static void gop_step(void)
+{
+    EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
+    EFI_STATUS st = g_st->BootServices->LocateProtocol(&EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID, 0, (void **)&gop);
+    if (EFI_ERROR(st)) { puts16(u"GOP        : nicht vorhanden\r\n"); return; }
+
+    const EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE *m = gop->Mode;
+    if (uefi_gop_to_fb(m->Info, m->FrameBufferBase, &g_fb) != 0) {
+        puts16(u"GOP        : kein direkter Framebuffer (Format ");
+        put_dec(m->Info->PixelFormat); puts16(u")\r\n");
+        g_fb.addr = 0;
+        return;
+    }
+
+    puts16(u"GOP        : "); put_dec(g_fb.width); puts16(u"x"); put_dec(g_fb.height);
+    puts16(u", "); put_dec(g_fb.bpp); puts16(u" bpp, pitch "); put_dec(g_fb.pitch);
+    puts16(u" @ "); put_hex(g_fb.addr);
+    puts16(u"\r\n             R/G/B-Position: "); put_dec(g_fb.red_pos); puts16(u"/");
+    put_dec(g_fb.green_pos); puts16(u"/"); put_dec(g_fb.blue_pos);
+    puts16(u"  (Firmware-Format "); put_dec(m->Info->PixelFormat); puts16(u")\r\n");
+
+    /* Beweis, dass Adresse, Pitch und Farbmasken stimmen: drei Quadrate (rot, gruen, blau)
+     * rechts oben, wo die Textkonsole nicht hinschreibt. Stimmt die Reihenfolge nicht,
+     * sind die Farben vertauscht. */
+    static const uint8_t col[3][3] = { {255,0,0}, {0,255,0}, {0,0,255} };
+    const uint32_t size = 48, gap = 8;
+    if (g_fb.width < 3 * (size + gap) + 16 || g_fb.height < size + 16) return;
+    uint32_t x0 = g_fb.width - 3 * (size + gap) - 8, y0 = 8;
+    for (int c = 0; c < 3; c++) {
+        uint32_t px = fb_pack(&g_fb, col[c][0], col[c][1], col[c][2]);
+        for (uint32_t y = 0; y < size; y++) {
+            volatile uint32_t *row = (volatile uint32_t *)(uintptr_t)(g_fb.addr + (UINT64)(y0 + y) * g_fb.pitch);
+            for (uint32_t x = 0; x < size; x++) row[x0 + c * (size + gap) + x] = px;
+        }
+    }
+}
+
+/*
+ * Schritt 5b: ACPI-RSDP aus der ConfigurationTable der Firmware.
+ * (Beim BIOS-Weg muss man danach suchen, bei UEFI sagt die Firmware, wo sie liegt.)
+ */
+static void acpi_step(void)
+{
+    g_rsdp = uefi_find_rsdp(g_st->ConfigurationTable, g_st->NumberOfTableEntries);
+    puts16(u"ACPI RSDP  : ");
+    if (!g_rsdp) { puts16(u"nicht gefunden\r\n"); return; }
+
+    const uint8_t *r = (const uint8_t *)(uintptr_t)g_rsdp;
+    put_hex(g_rsdp);
+    puts16(memcmp(r, "RSD PTR ", 8) == 0 ? u"  Signatur ok, Revision " : u"  SIGNATUR FALSCH, Revision ");
+    put_dec(r[15]);                                     /* 0 = ACPI 1.0 (RSDT), >= 2 = XSDT vorhanden */
+    puts16(u"\r\n");
+}
+
 /*
  * Schritt 4: UEFI-Memory-Map holen und in struct mem_entry[] umrechnen.
  *
@@ -232,6 +297,8 @@ EFI_STATUS EFIAPI loader_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     puts16(u"\r\nerste 8 Byte: "); put_hex(*(const UINT64 *)(uintptr_t)info.phys_lo);
     puts16(u"\r\n");
 
+    gop_step();
+    acpi_step();
     memory_map_step();
 
     for (;;) __asm__ volatile("hlt");

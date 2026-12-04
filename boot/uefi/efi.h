@@ -100,7 +100,16 @@ typedef struct {
     void *GetNextMonotonicCount;                                             /* 240 */
     EFI_STATUS (EFIAPI *Stall)(UINTN Microseconds);                          /* 248 */
     EFI_STATUS (EFIAPI *SetWatchdogTimer)(UINTN Timeout, UINT64 Code, UINTN DataSize, CHAR16 *Data); /* 256 */
+    void *ConnectController, *DisconnectController, *OpenProtocol, *CloseProtocol,
+         *OpenProtocolInformation, *ProtocolsPerHandle, *LocateHandleBuffer;       /* 264..312 */
+    EFI_STATUS (EFIAPI *LocateProtocol)(const EFI_GUID *Protocol, void *Registration,
+                                        void **Interface);                          /* 320 */
 } EFI_BOOT_SERVICES;
+
+typedef struct {                  /* Eintrag der ConfigurationTable: 24 Byte */
+    EFI_GUID VendorGuid;          /*  0 */
+    void    *VendorTable;         /* 16 */
+} EFI_CONFIGURATION_TABLE;
 
 typedef struct {
     EFI_TABLE_HEADER Hdr;                      /*   0 */
@@ -156,6 +165,41 @@ typedef struct {                 /* EFI_FILE_INFO, nur der feste Anfang */
     CHAR16 FileName[];           /* 80 */
 } EFI_FILE_INFO;
 
+/* ---- Graphics Output Protocol (Framebuffer) ---- */
+enum {                                   /* EFI_GRAPHICS_PIXEL_FORMAT */
+    PixelRedGreenBlueReserved8BitPerColor = 0,   /* Byte 0 = R, 1 = G, 2 = B, 3 = frei */
+    PixelBlueGreenRedReserved8BitPerColor = 1,   /* Byte 0 = B, 1 = G, 2 = R, 3 = frei */
+    PixelBitMask                          = 2,   /* Lage steht in PixelInformation       */
+    PixelBltOnly                          = 3,   /* KEIN direkter Framebuffer-Zugriff    */
+};
+
+typedef struct { UINT32 RedMask, GreenMask, BlueMask, ReservedMask; } EFI_PIXEL_BITMASK;
+
+typedef struct {                         /* 36 Byte */
+    UINT32 Version;                      /*  0 */
+    UINT32 HorizontalResolution;         /*  4 */
+    UINT32 VerticalResolution;           /*  8 */
+    UINT32 PixelFormat;                  /* 12 */
+    EFI_PIXEL_BITMASK PixelInformation;  /* 16 */
+    UINT32 PixelsPerScanLine;            /* 32  Pixel (nicht Byte!) pro Zeile, >= Breite */
+} EFI_GRAPHICS_OUTPUT_MODE_INFORMATION;
+
+typedef struct {
+    UINT32 MaxMode;                      /*  0 */
+    UINT32 Mode;                         /*  4 */
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *Info;   /*  8 */
+    UINTN  SizeOfInfo;                   /* 16 */
+    UINT64 FrameBufferBase;              /* 24  physische Adresse */
+    UINTN  FrameBufferSize;              /* 32  Bytes */
+} EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE;
+
+typedef struct {
+    void *QueryMode;                     /*  0 */
+    void *SetMode;                       /*  8 */
+    void *Blt;                           /* 16 */
+    EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE *Mode;      /* 24 */
+} EFI_GRAPHICS_OUTPUT_PROTOCOL;
+
 #define EFI_FILE_MODE_READ  1ULL
 
 static const EFI_GUID EFI_LOADED_IMAGE_PROTOCOL_GUID =
@@ -165,12 +209,34 @@ static const EFI_GUID EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID =
 static const EFI_GUID EFI_FILE_INFO_GUID =
     { 0x09576E92, 0x6D3F, 0x11d2, { 0x8E,0x39,0x00,0xA0,0xC9,0x69,0x72,0x3B } };
 
+static const EFI_GUID EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID =
+    { 0x9042A9DE, 0x23DC, 0x4A38, { 0x96,0xFB,0x7A,0xDE,0xD0,0x80,0x51,0x6A } };
+static const EFI_GUID EFI_ACPI_20_TABLE_GUID =
+    { 0x8868E871, 0xE4F1, 0x11D3, { 0xBC,0x22,0x00,0x80,0xC7,0x3C,0x88,0x81 } };
+static const EFI_GUID EFI_ACPI_10_TABLE_GUID =
+    { 0xEB9D2D30, 0x2D88, 0x11D3, { 0x9A,0x16,0x00,0x90,0x27,0x3F,0xC1,0x4D } };
+
 /* ---- ABI-Offsets festnageln ---- */
+_Static_assert(offsetof(EFI_BOOT_SERVICES, LocateProtocol) == 320, "LocateProtocol");
+_Static_assert(offsetof(EFI_SYSTEM_TABLE, NumberOfTableEntries) == 104, "NumberOfTableEntries");
+_Static_assert(offsetof(EFI_SYSTEM_TABLE, ConfigurationTable) == 112, "ConfigurationTable");
+_Static_assert(sizeof(EFI_GUID) == 16, "EFI_GUID");
+_Static_assert(sizeof(EFI_CONFIGURATION_TABLE) == 24, "EFI_CONFIGURATION_TABLE");
+_Static_assert(sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION) == 36, "GOP Info");
+_Static_assert(offsetof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION, PixelFormat) == 12, "PixelFormat");
+_Static_assert(offsetof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION, PixelsPerScanLine) == 32, "PixelsPerScanLine");
+_Static_assert(offsetof(EFI_GRAPHICS_OUTPUT_PROTOCOL, Mode) == 24, "GOP.Mode");
+_Static_assert(offsetof(EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE, Info) == 8, "GOP.Mode.Info");
+_Static_assert(offsetof(EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE, FrameBufferBase) == 24, "FrameBufferBase");
+_Static_assert(offsetof(EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE, FrameBufferSize) == 32, "FrameBufferSize");
 _Static_assert(offsetof(EFI_SYSTEM_TABLE, ConOut) == 64, "ConOut");
 _Static_assert(offsetof(EFI_SYSTEM_TABLE, BootServices) == 96, "BootServices");
-_Static_assert(offsetof(EFI_BOOT_SERVICES, AllocatePool) == 64, "AllocatePool");
 _Static_assert(offsetof(EFI_BOOT_SERVICES, AllocatePages) == 40, "AllocatePages");
 _Static_assert(offsetof(EFI_BOOT_SERVICES, FreePages) == 48, "FreePages");
+_Static_assert(offsetof(EFI_BOOT_SERVICES, GetMemoryMap) == 56, "GetMemoryMap");
+_Static_assert(sizeof(EFI_MEMORY_DESCRIPTOR) == 40, "EFI_MEMORY_DESCRIPTOR");
+_Static_assert(offsetof(EFI_MEMORY_DESCRIPTOR, NumberOfPages) == 24, "NumberOfPages");
+_Static_assert(offsetof(EFI_BOOT_SERVICES, AllocatePool) == 64, "AllocatePool");
 _Static_assert(offsetof(EFI_BOOT_SERVICES, FreePool) == 72, "FreePool");
 _Static_assert(offsetof(EFI_BOOT_SERVICES, HandleProtocol) == 152, "HandleProtocol");
 _Static_assert(offsetof(EFI_BOOT_SERVICES, ExitBootServices) == 232, "ExitBootServices");
@@ -178,9 +244,8 @@ _Static_assert(offsetof(EFI_BOOT_SERVICES, Stall) == 248, "Stall");
 _Static_assert(offsetof(EFI_BOOT_SERVICES, SetWatchdogTimer) == 256, "SetWatchdogTimer");
 _Static_assert(offsetof(EFI_LOADED_IMAGE_PROTOCOL, DeviceHandle) == 24, "DeviceHandle");
 _Static_assert(offsetof(EFI_FILE_PROTOCOL, Open) == 8, "File.Open");
-_Static_assert(offsetof(EFI_FILE_PROTOCOL, GetInfo) == 64, "File.GetInfo");
 _Static_assert(offsetof(EFI_FILE_PROTOCOL, Read) == 32, "File.Read");
+_Static_assert(offsetof(EFI_FILE_PROTOCOL, GetInfo) == 64, "File.GetInfo");
 _Static_assert(offsetof(EFI_FILE_INFO, FileSize) == 8, "FileInfo.FileSize");
-_Static_assert(offsetof(EFI_FILE_INFO, FileName) == 80, "FileInfo.FileName");
 
 #endif

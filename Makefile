@@ -49,7 +49,7 @@ UEFI_CFLAGS   := --target=x86_64-unknown-windows -std=gnu17 -O2 -Wall -Wextra \
 
 # --- Quellen ------------------------------------------------------------------
 STAGE2_SRC := boot/bios/stage2_main.c boot/bios/console.c boot/common/memmap.c boot/common/elf64.c boot/common/mem.c boot/bios/rsdp.c boot/common/paging.c
-UEFI_SRC := boot/uefi/loader.c boot/common/elf64.c boot/common/mem.c boot/common/memmap.c boot/uefi/uefi_memmap.c
+UEFI_SRC := boot/uefi/loader.c boot/common/elf64.c boot/common/mem.c boot/common/memmap.c boot/uefi/uefi_memmap.c boot/uefi/uefi_info.c
 
 STAGE2_OBJ := $(patsubst %.c,$(BUILD)/stage2/%.o,$(STAGE2_SRC))
 UEFI_OBJ := $(patsubst %.c,$(BUILD)/uefi/%.obj,$(UEFI_SRC))
@@ -131,8 +131,12 @@ $(BUILD)/disk.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/esp.img
 $(BUILD)/mem_test: boot/uefi/uefi_memmap_test.c boot/uefi/uefi_memmap.c
 	gcc -Iboot/uefi/ -Iinclude/ -o $@ $^
 
-test: $(BUILD)/mem_test
+$(BUILD)/info_test: boot/uefi/uefi_info.c boot/uefi/uefi_info_test.c
+	gcc -Iboot/uefi/ -Iinclude/ -Iboot/common/ -o $@ $^
+
+test: $(BUILD)/mem_test $(BUILD)/info_test
 	./$(BUILD)/mem_test
+	./$(BUILD)/info_test
 
 clean:
 	rm -rf $(BUILD)
