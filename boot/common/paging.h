@@ -18,4 +18,13 @@
  * MMIO/Framebuffer ummappen (PAT/UC/WC) ist Aufgabe des Kernels.
  */
 uint64_t paging_build_boot_tables(void *mem);
+
+/*
+ * Software-MMU: uebersetzt eine virtuelle Adresse ueber die Tabellen ab 'cr3'
+ * (4 Ebenen; kennt 1-GiB-, 2-MiB- und 4-KiB-Seiten, prueft kanonische Adressen).
+ * Rueckgabe 1 = gemappt (*pa gesetzt), 0 = nicht gemappt.
+ * Die Tabellen muessen zum Aufrufzeitpunkt erreichbar sein (im Loader: Identity).
+ * Nutzen: Selbsttest vor dem Sprung in den Kernel.
+ */
+int paging_translate(uint64_t cr3, uint64_t va, uint64_t *pa);
 #endif

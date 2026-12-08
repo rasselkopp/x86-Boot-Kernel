@@ -11,8 +11,10 @@
 #include "uefi_memmap.h"
 #include "uefi_info.h"
 #include "mem.h"
+#include "handoff.h"
 
 static EFI_SYSTEM_TABLE *g_st;
+static struct handoff_ctx g_ctx;
 
 static void puts16(const CHAR16 *s) { g_st->ConOut->OutputString(g_st->ConOut, s); }
 
@@ -271,6 +273,9 @@ static void memory_map_step(void)
         puts16(u" ");   put_ascii(names[out[i].type <= 5 ? out[i].type : 0]);
         puts16(u"\r\n");
     }
+
+    g_ctx.bi->mem_map       = out_addr;
+    g_ctx.bi->mem_map_count = count;
 }
 
 EFI_STATUS EFIAPI loader_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
@@ -299,8 +304,11 @@ EFI_STATUS EFIAPI loader_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
 
     gop_step();
     acpi_step();
+
+    struct handoff_params hp = { .st = st, .kernel = info, .fb = &g_fb, .rsdp = g_rsdp };
+    handoff_prepare(&hp, &g_ctx);
     memory_map_step();
 
-    for (;;) __asm__ volatile("hlt");
+    uefi_exit_and_jump(image, st, &g_ctx);      /* kehrt nie zurück */
 
 }

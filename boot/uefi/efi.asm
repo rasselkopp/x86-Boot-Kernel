@@ -37,10 +37,10 @@ efi_main:
     call rax
 
     test eax, eax
-    jnz efi_main 
+    jnz error 
 
-    sub rsp, 32
 year:
+    sub rsp, 32
     movzx eax, word [rsp + 64]
     xor rdx, rdx
     mov ecx, 1000
@@ -106,7 +106,9 @@ day:
     mov rax, [rbx + EFI_SYSTEM_TABLE.BootServices]
     mov rax, [rax + EFI_BOOT_SERVICES.Stall] 
     mov ecx, 2000000
-    call rax  
+    call rax
+    test eax, eax
+    jnz error  
 
     add rsp, 80
     pop rdx
@@ -117,13 +119,20 @@ day:
     call loader_main
     add rsp, 40 
 
-.hang:
+error:
+    mov rax, [rbx + EFI_SYSTEM_TABLE.ConOut]
+    mov rcx, rax
+    mov rax, [rax + EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL.OutputString]
+    lea rdx, [error_string]
+    call rax
+hang:
     hlt
-    jmp .hang
+    jmp hang
 
 section .rdata
 
 message:
     dw 'H','a','l','l','o',' ','U','E','F','I','!'
     dw 13, 10, 0
-
+error_string:
+    dw 'E','R','R','O','R',13, 10, 0

@@ -40,21 +40,19 @@ LDFLAGS       := -nostdlib -static -z noexecstack \
                  $(shell $(LD) --help 2>/dev/null | grep -q no-warn-rwx-segments && echo --no-warn-rwx-segments)
 KERNEL_CFLAGS := $(COMMON_CFLAGS) -mcmodel=kernel
 
-LDFLAGS       := -nostdlib -static -z noexecstack \
-                 $(shell $(LD) --help 2>/dev/null | grep -q no-warn-rwx-segments && echo --no-warn-rwx-segments)
-
 UEFI_CFLAGS   := --target=x86_64-unknown-windows -std=gnu17 -O2 -Wall -Wextra \
                -ffreestanding -fshort-wchar -mno-red-zone -fno-stack-protector \
                -fno-builtin -Iboot/uefi -Iinclude -Iboot/common
 
 # --- Quellen ------------------------------------------------------------------
 STAGE2_SRC := boot/bios/stage2_main.c boot/bios/console.c boot/common/memmap.c boot/common/elf64.c boot/common/mem.c boot/bios/rsdp.c boot/common/paging.c
-UEFI_SRC := boot/uefi/loader.c boot/common/elf64.c boot/common/mem.c boot/common/memmap.c boot/uefi/uefi_memmap.c boot/uefi/uefi_info.c
+UEFI_SRC := boot/uefi/loader.c boot/common/elf64.c boot/common/mem.c boot/common/memmap.c boot/uefi/uefi_memmap.c boot/uefi/uefi_info.c \
+	    boot/uefi/handoff.c boot/uefi/uefi_console.c boot/common/paging.c boot/uefi/exit.c
 
 STAGE2_OBJ := $(patsubst %.c,$(BUILD)/stage2/%.o,$(STAGE2_SRC))
 UEFI_OBJ := $(patsubst %.c,$(BUILD)/uefi/%.obj,$(UEFI_SRC))
 
-KERNEL_C_SRC := kernel/kernel.c
+KERNEL_C_SRC := kernel/kernel.c kernel/fbcon.c
 KERNEL_OBJ   := $(BUILD)/kernel/entry.o \
                 $(patsubst %.c,$(BUILD)/kernel/%.o,$(KERNEL_C_SRC))
 
@@ -75,12 +73,15 @@ $(BUILD)/stage1.bin: boot/bios/stage1.asm $(BUILD)/bootlayout.inc
 $(BUILD)/efi.obj: boot/uefi/efi.asm
 	$(NASM) -f win64 -I$(BUILD)/ -o $@ $<
 
+$(BUILD)/handoff.obj: boot/uefi/handoff.asm
+	$(NASM) -f win64 -I$(BUILD)/ -o $@ $<
+
 # --- UEFI C -------------------------------------------------------------------
 $(BUILD)/uefi/%.obj: %.c
 	@mkdir -p $(dir $@)
 	$(CLANG) $(UEFI_CFLAGS) -c $< -o $@
 
-$(BUILD)/BOOTX64.EFI: $(BUILD)/efi.obj $(UEFI_OBJ)
+$(BUILD)/BOOTX64.EFI: $(BUILD)/efi.obj $(BUILD)/handoff.obj $(UEFI_OBJ)
 	$(LLD) /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:x64 /out:$@ $^
 
 # --- Stage 2: C-Teil (64 Bit, flach an STAGE2C_ADDR) + asm-Teil ---------------
@@ -127,16 +128,12 @@ $(BUILD)/disk.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/esp.img
 	dd if=$(BUILD)/stage2.bin of=$@ bs=512 seek=$(STAGE2_LBA) conv=notrunc status=none
 	dd if=$(BUILD)/esp.img    of=$@ bs=512 seek=$(PART_START) conv=notrunc status=none	
 
-# --- Memory Test -----------------------------------------------------
-$(BUILD)/mem_test: boot/uefi/uefi_memmap_test.c boot/uefi/uefi_memmap.c
-	gcc -Iboot/uefi/ -Iinclude/ -o $@ $^
+# --- Test -----------------------------------------------------
+$(BUILD)/test: boot/uefi/host_test.c boot/common/paging.c boot/common/memmap.c boot/common/elf64.c boot/bios/rsdp.c
+	gcc -g -fsanitize=address,undefined -Iboot/uefi/ -Iinclude/ -Iboot/common/ -Iboot/bios/ -include sim.h '-DELF64_PHYS_PTR(p)=sim_ptr(p)' -o $@ $^
 
-$(BUILD)/info_test: boot/uefi/uefi_info.c boot/uefi/uefi_info_test.c
-	gcc -Iboot/uefi/ -Iinclude/ -Iboot/common/ -o $@ $^
-
-test: $(BUILD)/mem_test $(BUILD)/info_test
-	./$(BUILD)/mem_test
-	./$(BUILD)/info_test
+test: $(BUILD)/test
+	./$(BUILD)/test "build/kernel.elf"
 
 clean:
 	rm -rf $(BUILD)

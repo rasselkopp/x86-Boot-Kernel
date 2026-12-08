@@ -1,6 +1,7 @@
 #include "elf64.h"
 #include "memmap.h"
 #include "mem.h"
+#include "sim.h"
 
 /* Der Loader schreibt an PHYSISCHE Adressen. Im Loader gilt Identity-Mapping,
  * im Host-Test wird das Makro auf einen simulierten Speicher umgebogen. */

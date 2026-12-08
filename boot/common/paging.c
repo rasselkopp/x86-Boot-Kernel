@@ -28,3 +28,31 @@ uint64_t paging_build_boot_tables(void *mem)
 
     return base;
 }
+
+int paging_translate(uint64_t cr3, uint64_t va, uint64_t *pa)
+{
+    const uint64_t ADDR = 0x000FFFFFFFFFF000ULL;
+
+    int64_t top = (int64_t)va >> 47;                    /* Bits 63..47 muessen alle gleich sein */
+    if (top != 0 && top != -1) return 0;
+
+    const uint64_t *t = (const uint64_t *)(uintptr_t)(cr3 & ADDR);
+    uint64_t e = t[(va >> 39) & 0x1FF];                 /* PML4 */
+    if (!(e & PTE_P)) return 0;
+
+    t = (const uint64_t *)(uintptr_t)(e & ADDR);
+    e = t[(va >> 30) & 0x1FF];                          /* PDPT */
+    if (!(e & PTE_P)) return 0;
+    if (e & PTE_PS) { *pa = (e & 0x000FFFFFC0000000ULL) | (va & 0x3FFFFFFFULL); return 1; }
+
+    t = (const uint64_t *)(uintptr_t)(e & ADDR);
+    e = t[(va >> 21) & 0x1FF];                          /* PD */
+    if (!(e & PTE_P)) return 0;
+    if (e & PTE_PS) { *pa = (e & 0x000FFFFFFFE00000ULL) | (va & 0x1FFFFFULL); return 1; }
+
+    t = (const uint64_t *)(uintptr_t)(e & ADDR);
+    e = t[(va >> 12) & 0x1FF];                          /* PT */
+    if (!(e & PTE_P)) return 0;
+    *pa = (e & ADDR) | (va & 0xFFFULL);
+    return 1;
+}

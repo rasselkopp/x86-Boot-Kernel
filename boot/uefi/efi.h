@@ -96,7 +96,7 @@ typedef struct {
     void *Reserved, *RegisterProtocolNotify, *LocateHandle, *LocateDevicePath,
          *InstallConfigurationTable, *LoadImage, *StartImage, *Exit,
          *UnloadImage;                                                       /* 160..224 */
-    void *ExitBootServices;                                                  /* 232 */
+    EFI_STATUS (EFIAPI *ExitBootServices)(EFI_HANDLE ImageHandle, UINTN MapKey); /* 232 */
     void *GetNextMonotonicCount;                                             /* 240 */
     EFI_STATUS (EFIAPI *Stall)(UINTN Microseconds);                          /* 248 */
     EFI_STATUS (EFIAPI *SetWatchdogTimer)(UINTN Timeout, UINT64 Code, UINTN DataSize, CHAR16 *Data); /* 256 */
@@ -247,5 +247,6 @@ _Static_assert(offsetof(EFI_FILE_PROTOCOL, Open) == 8, "File.Open");
 _Static_assert(offsetof(EFI_FILE_PROTOCOL, Read) == 32, "File.Read");
 _Static_assert(offsetof(EFI_FILE_PROTOCOL, GetInfo) == 64, "File.GetInfo");
 _Static_assert(offsetof(EFI_FILE_INFO, FileSize) == 8, "FileInfo.FileSize");
+_Static_assert(offsetof(EFI_FILE_INFO, FileName) == 80, "FileInfo.FileName");
 
 #endif
