@@ -44,6 +44,13 @@ UEFI_CFLAGS   := --target=x86_64-unknown-windows -std=gnu17 -O2 -Wall -Wextra \
                -ffreestanding -fshort-wchar -mno-red-zone -fno-stack-protector \
                -fno-builtin -Iboot/uefi -Iinclude -Iboot/common
 
+# Exceptions testen:  make clean && make KTEST=3 run     (KTEST 1..6, siehe README)
+KTEST ?=
+ifneq ($(KTEST),)
+KERNEL_EXTRA := -DKERNEL_TEST_EXC=$(KTEST)
+endif
+KERNEL_CFLAGS += -Ikernel $(KERNEL_EXTRA)
+
 # --- Quellen ------------------------------------------------------------------
 STAGE2_SRC := boot/bios/stage2_main.c boot/bios/console.c boot/common/memmap.c boot/common/elf64.c boot/common/mem.c boot/bios/rsdp.c boot/common/paging.c
 UEFI_SRC := boot/uefi/loader.c boot/common/elf64.c boot/common/mem.c boot/common/memmap.c boot/uefi/uefi_memmap.c boot/uefi/uefi_info.c \
@@ -52,12 +59,13 @@ UEFI_SRC := boot/uefi/loader.c boot/common/elf64.c boot/common/mem.c boot/common
 STAGE2_OBJ := $(patsubst %.c,$(BUILD)/stage2/%.o,$(STAGE2_SRC))
 UEFI_OBJ := $(patsubst %.c,$(BUILD)/uefi/%.obj,$(UEFI_SRC))
 
-KERNEL_C_SRC := kernel/kernel.c kernel/fbcon.c
-KERNEL_OBJ   := $(BUILD)/kernel/entry.o \
-                $(patsubst %.c,$(BUILD)/kernel/%.o,$(KERNEL_C_SRC))
+KERNEL_C_SRC := kernel/kernel.c kernel/fbcon.c kernel/serial.c kernel/idt.c kernel/gdt.c kernel/exceptions.c
+KERNEL_ASM   := entry cpu isr
+KERNEL_OBJ   := $(patsubst %,$(BUILD)/kernel/%.o,$(KERNEL_ASM)) \
+	        $(patsubst %.c,$(BUILD)/kernel/%.o,$(KERNEL_C_SRC))
 
 # --- BUILD -------------------------------------------------------------------
-.PHONY: all test clean
+.PHONY: all test clean run
 all: $(BUILD)/disk.img
 
 # --- NASM-Include aus bootlayout.h erzeugen -----------------------------------
@@ -100,7 +108,7 @@ $(BUILD)/stage2.bin: boot/bios/stage2.asm $(BUILD)/bootlayout.inc $(BUILD)/stage
 	$(NASM) -f bin -I$(BUILD)/ -o $@ $<
 
 # --- Kernel (Higher Half, ELF64) ----------------------------------------------
-$(BUILD)/kernel/entry.o: kernel/entry.asm
+$(BUILD)/kernel/%.o: kernel/%.asm
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 -o $@ $<
 
@@ -129,11 +137,23 @@ $(BUILD)/disk.img: $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/esp.img
 	dd if=$(BUILD)/esp.img    of=$@ bs=512 seek=$(PART_START) conv=notrunc status=none	
 
 # --- Test -----------------------------------------------------
-$(BUILD)/test: boot/uefi/host_test.c boot/common/paging.c boot/common/memmap.c boot/common/elf64.c boot/bios/rsdp.c
+$(BUILD)/test: test/host_test.c boot/common/paging.c boot/common/memmap.c boot/common/elf64.c boot/bios/rsdp.c
 	gcc -g -fsanitize=address,undefined -Iboot/uefi/ -Iinclude/ -Iboot/common/ -Iboot/bios/ -include sim.h '-DELF64_PHYS_PTR(p)=sim_ptr(p)' -o $@ $^
 
-test: $(BUILD)/test
+$(BUILD)/test_gdt_idt: test/gdt_idt_test.c kernel/gdt_desc.h kernel/idt_gate.h
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu17 -O1 -g -Wall -Wextra -fsanitize=address,undefined -Ikernel -Iinclude -o $@ $<
+
+$(BUILD)/frame_layout: test/frame_layout.c kernel/interrupts.h
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu17 -Wall -Wextra -Ikernel -Iinclude -o $@ $<
+
+test: $(BUILD)/test 
 	./$(BUILD)/test "build/kernel.elf"
+	
+run: $(BUILD)/test_gdt_idt $(BUILD)/frame_layout 
+	./$(BUILD)/test_gdt_idt
+	python3 test/check_isr_layout.py $(BUILD)/frame_layout kernel/isr.asm
 
 clean:
 	rm -rf $(BUILD)

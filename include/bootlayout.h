@@ -23,7 +23,7 @@
 #define BOOTINFO_ADDR      0x00000500
 #define STAGE2_ARGS_ADDR   0x000005C0
 #define MEMMAP_ADDR        0x00000600
-#define MEMMAP_MAX         100			/* Achtung muss offen sein */
+#define MEMMAP_MAX         100
 
 #define BOOT_STACK_TOP     0x00007C00
 #define STAGE1_ADDR        0x00007C00
@@ -40,9 +40,6 @@
 
 #define STAGING_ADDR       0x00400000
 #define STAGING_MAX        0x00800000
-
-#define KERNEL_PHYS_MIN    0x00100000
-#define KERNEL_PHYS_MAX    0x40000000
 
 #define PART_START_LBA     2048
 

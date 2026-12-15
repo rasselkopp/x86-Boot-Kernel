@@ -18,6 +18,11 @@
 /* Kernel-Mapping: virtuell = physisch + KERNEL_VIRT_BASE (erste 1 GiB). */
 #define KERNEL_VIRT_BASE   0xFFFFFFFF80000000ULL
 
+/* Physischer Bereich, in den die Loader den Kernel laden duerfen (muss zu
+ * linker/kernel.ld passen: KERNEL_LOAD = 1 MiB; Ende = Grenze des Higher-Half-Fensters). */
+#define KERNEL_PHYS_MIN    0x0000000000100000ULL
+#define KERNEL_PHYS_MAX    0x0000000040000000ULL
+
 /* Typ-Nummern entsprechen bewusst E820 (1..5), UEFI wird im Loader umgesetzt. */
 enum mem_type {
     MEM_FREE         = 1,

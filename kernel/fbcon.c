@@ -57,18 +57,38 @@ static uint32_t draw_hex(const struct canvas *cv, uint32_t x, uint32_t y, uint32
     return ndigits * 6 * s;
 }
 
-int fbcon_status_screen(const struct boot_info *bi)
+/* Nur zeichnen, was wir sicher beschreiben koennen (sonst waere ein Fehler hier
+ * selbst wieder eine Exception, ausgerechnet im Panic-Pfad). */
+static int canvas_init(struct canvas *cv, const struct fb_info *f)
 {
-    const struct fb_info *f = &bi->fb;
-
-    /* Nur zeichnen, was wir sicher beschreiben koennen. */
-    if (f->addr == 0 || f->bpp != 32 || f->width < 64 || f->height < 64 || f->pitch < f->width * 4)
+    if (!f || f->addr == 0 || f->bpp != 32 || f->width < 64 || f->height < 64 || f->pitch < f->width * 4)
         return 0;
     uint64_t bytes = (uint64_t)f->pitch * f->height;
     if (f->addr + bytes < f->addr || f->addr + bytes > FBCON_MAX_ADDR)
         return 0;
+    cv->px = (volatile uint32_t *)(uintptr_t)f->addr;
+    cv->stride = f->pitch / 4;
+    cv->w = f->width;
+    cv->h = f->height;
+    cv->fb = f;
+    return 1;
+}
 
-    struct canvas cv = { (volatile uint32_t *)(uintptr_t)f->addr, f->pitch / 4, f->width, f->height, f };
+static void flush_framebuffer(void)
+{
+#ifndef FBCON_HOST_TEST
+    /* Der Framebuffer ist hier write-back gemappt (Identity-Map des Loaders). Ohne
+     * Rueckschreiben koennten Zeilen im Cache haengen bleiben und nie im Bild ankommen.
+     * Spaeter: PAT/Write-Combining statt wbinvd. */
+    __asm__ volatile("wbinvd" ::: "memory");
+#endif
+}
+
+int fbcon_status_screen(const struct boot_info *bi)
+{
+    const struct fb_info *f = &bi->fb;
+    struct canvas cv;
+    if (!canvas_init(&cv, f)) return 0;
 
     uint32_t s = f->width >= 1600 ? 8 : f->width >= 1000 ? 6 : 4;       /* Pixel je Font-Punkt */
     uint32_t bg = rgb(&cv, 16, 24, 64), fg = rgb(&cv, 255, 255, 255);
@@ -95,11 +115,39 @@ int fbcon_status_screen(const struct boot_info *bi)
         y += 10 * s;
     }
 
-#ifndef FBCON_HOST_TEST
-    /* Der Framebuffer ist hier write-back gemappt (Identity-Map des Loaders). Ohne
-     * Rueckschreiben koennten Zeilen im Cache haengen bleiben und nie im Bild ankommen.
-     * Spaeter: PAT/Write-Combining statt wbinvd. */
-    __asm__ volatile("wbinvd" ::: "memory");
-#endif
+    flush_framebuffer();
+    return 1;
+}
+
+/*
+ * Panic-Bild: roter Hintergrund, darauf die Werte der Exception als Hex-Zahlen.
+ * Zeilen (Markerfarbe -> Bedeutung):  weiss = Vektor, gelb = Fehlercode,
+ * cyan = RIP (Adresse der fehlerhaften Instruktion), magenta = CR2 (Zugriffsadresse
+ * bei #PF), orange = RSP.
+ */
+int fbcon_panic_screen(const struct fb_info *f, uint64_t vector, uint64_t error_code,
+                       uint64_t rip, uint64_t cr2, uint64_t rsp)
+{
+    struct canvas cv;
+    if (!canvas_init(&cv, f)) return 0;
+
+    uint32_t s = f->width >= 1600 ? 8 : f->width >= 1000 ? 6 : 4;
+    uint32_t bg = rgb(&cv, 150, 0, 0), fg = rgb(&cv, 255, 255, 255);
+    fill_rect(&cv, 0, 0, f->width, f->height, bg);
+
+    uint32_t margin = 2 * s, y = margin;
+    struct { uint8_t r, g, b; uint64_t value; unsigned digits; } rows[] = {
+        { 255, 255, 255, vector,      2 },
+        { 255, 220,  64, error_code, 16 },
+        {  64, 220, 255, rip,        16 },
+        { 255,  64, 255, cr2,        16 },
+        { 255, 160,  32, rsp,        16 },
+    };
+    for (unsigned i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        fill_rect(&cv, margin, y, 7 * s, 7 * s, rgb(&cv, rows[i].r, rows[i].g, rows[i].b));
+        draw_hex(&cv, margin + 9 * s, y, s, rows[i].value, rows[i].digits, fg);
+        y += 10 * s;
+    }
+    flush_framebuffer();
     return 1;
 }
